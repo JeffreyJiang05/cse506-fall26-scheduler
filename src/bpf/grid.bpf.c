@@ -48,9 +48,47 @@ UEI_DEFINE(uei);
  * Data to be populated by userspace
  */
 const volatile u32 nr_cpus; // Number of CPU cores
+const volatile u32 target_pid_ns_inum; // Loader's PID namespace inode number
 const volatile u32 latency[GRID_NR_ROWS]; // Latency target for each row in grid (us)
-const volatile u16 slices[GRID_NR_COLS]; // Time slices for each column in grid (ms)
-const volatile u16 drr_quanta[GRID_NR_ROWS]; // Quanta for DRR
+const volatile u32 slices[GRID_NR_COLS]; // Time slices for each column in grid (us)
+const volatile u32 drr_quanta[GRID_NR_ROWS]; // Quanta for DRR (us)
+
+#if defined(RECORD_EVENT_TASK_ENQUEUE) || defined(RECORD_EVENT_TASK_CANCELLED) || defined(RECORD_EVENT_TASK_PREEMPT) || defined(RECORD_EVENT_TASK_RUNNING) || defined(RECORD_EVENT_TASK_STOPPING)
+/*
+ * Resolves a task's PID inside the user-space loader's PID namespace
+ * (target_pid_ns_inum). Returns 0 for tasks outside that namespace to avoid
+ * PID collisions when grid_sched is launched inside a child PID namespace.
+ */
+static __noinline u32 get_task_ns_pid(struct task_struct *p) {
+    if (!p)
+        return 0;
+
+    u32 root_pid = BPF_CORE_READ(p, pid);
+    if (target_pid_ns_inum == 0)
+        return root_pid;
+
+    struct pid *tpid = BPF_CORE_READ(p, thread_pid);
+    if (!tpid)
+        return 0;
+
+    u32 level = BPF_CORE_READ(tpid, level);
+    if (level >= 8)
+        level = 7;
+
+    struct upid up = {};
+    for (u32 i = 0; i < 8; ++i) {
+        if (i > level)
+            break;
+        if (bpf_core_read(&up, sizeof(up), &tpid->numbers[i]) == 0 && up.ns) {
+            u32 inum = BPF_CORE_READ(up.ns, ns.inum);
+            if (inum == target_pid_ns_inum && up.nr > 0)
+                return (u32)up.nr;
+        }
+    }
+
+    return 0;
+}
+#endif
 
 static void debug_printk_config() {
     bpf_debug("nr_cpus = %d", nr_cpus);
@@ -58,10 +96,10 @@ static void debug_printk_config() {
         bpf_debug("latency[%u] = %u us", i, latency[i]);
     }
     for (u32 i = 0; i < GRID_NR_COLS; ++i) {
-        bpf_debug("slices[%u] = %u", i, slices[i]);
+        bpf_debug("slices[%u] = %u us", i, slices[i]);
     }
     for (u32 i = 0; i < GRID_NR_ROWS; ++i) {
-        bpf_debug("drr_quanta[%u] = %u", i, drr_quanta[i]);
+        bpf_debug("drr_quanta[%u] = %u us", i, drr_quanta[i]);
     }
 }
 
@@ -371,10 +409,10 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
     struct cpu_state *state = get_cpu_state_of(cpu);
     if (!state) return;
 
-    // Determine the timeslice allocated to task
+    // Determine the timeslice allocated to task (us -> ns)
     u32 col = GRID_DSQ_COL(dsq);
     if (col >= GRID_NR_COLS) col = DEFAULT_COL;
-    task_metadata->timeslice_duration = slices[col] * NS;
+    task_metadata->timeslice_duration = (u64)slices[col] * NS_PER_US;
 
     // Update enqueue time
     task_metadata->enqueue_time = bpf_ktime_get_ns();
@@ -392,6 +430,9 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
     cpu_state_enq_task(state, dsq);
 
     u32 wake_row = GRID_DSQ_ROW(task_metadata->dsq_id);
+#if defined(RECORD_EVENT_TASK_ENQUEUE) || defined(RECORD_EVENT_TASK_PREEMPT)
+    u32 task_pid = get_task_ns_pid(p);
+#endif
 
     // If enqueued to a remote CPU:
     if (cpu != bpf_get_smp_processor_id()) {
@@ -404,7 +445,7 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
         if ((enq_flags & SCX_ENQ_WAKEUP) && wake_row < DEFAULT_ROW) {
             scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
             report_event(EVENT_TASK_PREEMPT,
-                .pid = p->pid,
+                .pid = task_pid,
                 .dsq = task_metadata->dsq_id,
                 .victim_pid = 0);
         } else {
@@ -417,7 +458,7 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
 
     // Report enqueue event to ring buffer
     report_event(EVENT_TASK_ENQUEUE,
-        .pid = p->pid,
+        .pid = task_pid,
         .old = old_dsq,
         .new = task_metadata->dsq_id);
 
@@ -450,7 +491,11 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
                                     (curr_meta->timeslice_duration - elapsed) : 0;
                         if (t_rem > l_wake) {
                             should_preempt = true;
+#ifdef RECORD_EVENT_TASK_PREEMPT
+                            victim_pid = get_task_ns_pid(curr);
+#else
                             victim_pid = curr->pid;
+#endif
                         }
                     }
                 }
@@ -464,7 +509,7 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
 
                 // Report preemption event
                 report_event(EVENT_TASK_PREEMPT,
-                    .pid = p->pid,
+                    .pid = task_pid,
                     .dsq = task_metadata->dsq_id,
                     .victim_pid = victim_pid);
             }
@@ -506,9 +551,11 @@ void BPF_STRUCT_OPS(grid_dequeue, struct task_struct *p, u64 deq_flags) {
     cpu_state_deq_task(state, task_metadata->dsq_id);
 
     // Report cancelled event (task removed from DSQ before dispatch)
+#ifdef RECORD_EVENT_TASK_CANCELLED
     report_event(EVENT_TASK_CANCELLED,
-        .pid = p->pid,
+        .pid = get_task_ns_pid(p),
         .dsq = task_metadata->dsq_id);
+#endif
 
     // Update telemetry
     if (target_cpu == bpf_get_smp_processor_id()) {
@@ -518,18 +565,18 @@ void BPF_STRUCT_OPS(grid_dequeue, struct task_struct *p, u64 deq_flags) {
 
 // *========================== DRR Dispatch ==========================* //
 
-#define drr_can_schedule(cpu_state, row, cost) (cpu_state_row_metadata((cpu_state), (row)).deficit >= (cost))
+#define drr_can_schedule(cpu_state, row, cost) (cpu_state_row_metadata((cpu_state), (row)).deficit >= (s32)(cost))
 
 #define DRR_MAX_DEFICIT(row) (drr_quanta[(row)] + slices[GRID_NR_COLS - 1])
 
 #define drr_apply_quantum(cpu_state, row, quantum) do { \
-	(cpu_state)->rows[(row)].deficit += (quantum); \
+	(cpu_state)->rows[(row)].deficit += (s32)(quantum); \
 	if ((cpu_state)->rows[(row)].deficit > (s32)DRR_MAX_DEFICIT(row)) \
 		(cpu_state)->rows[(row)].deficit = (s32)DRR_MAX_DEFICIT(row); \
 } while (0)
 
 #define drr_apply_cost(cpu_state, row, cost) do { \
-    (cpu_state)->rows[(row)].deficit -= (cost); \
+    (cpu_state)->rows[(row)].deficit -= (s32)(cost); \
 } while (0)
 
 /*
@@ -773,6 +820,12 @@ void BPF_STRUCT_OPS(grid_running, struct task_struct *p) {
     task_metadata->on_queue = false;
     task_metadata_assign_to_local_cpu(task_metadata);
 
+#ifdef RECORD_EVENT_TASK_RUNNING
+    report_event(EVENT_TASK_RUNNING,
+        .pid = get_task_ns_pid(p),
+        .dsq = task_metadata->dsq_id);
+#endif
+
     bpf_debug("Running @ CPU #%d Summary %llx", bpf_get_smp_processor_id(), state ? state->summary : 0);
     bpf_debug("Running States: DSQ = %llx | Total Tasks - %u",
         task_metadata->dsq_id, state ? state->total_tasks : 0
@@ -845,12 +898,25 @@ void BPF_STRUCT_OPS(grid_stopping, struct task_struct *p, bool runnable) {
     u32 cpu = bpf_get_smp_processor_id();
     task_metadata->dsq_id = GRID_DSQ_ID(cpu, GRID_DSQ_COORD(new_row, new_col));
 
+#if defined(RECORD_EVENT_TASK_STOPPING) || defined(RECORD_EVENT_TASK_PREEMPT)
+    u32 task_pid = get_task_ns_pid(p);
+#endif
+
+#ifdef RECORD_EVENT_TASK_STOPPING
+    report_event(EVENT_TASK_STOPPING,
+        .pid = task_pid,
+        .runnable = runnable ? 1 : 0,
+        .dsq = old_dsq);
+#endif
+
     if (runnable) {
         // Task stopped while still runnable (preempted / time slice expired)
+#ifdef RECORD_EVENT_TASK_PREEMPT
         report_event(EVENT_TASK_PREEMPT,
-            .pid = p->pid,
+            .pid = task_pid,
             .dsq = old_dsq,
-            .victim_pid = p->pid);
+            .victim_pid = task_pid);
+#endif
     }
 
     bpf_debug("Stopping: pid=%d T=%llu t_c=%llu old_col=%u new_col=%u",

@@ -3,15 +3,14 @@
 
 #include "types.h"
 
-// TODO: REMOVE
-#define RECORD_EVENT_ALL
-
-#ifdef RECORD_EVENT_ALL 
+#ifdef _RECORD_EVENTS_ALL 
     #define RECORD_EVENT_TASK_ENQUEUE
     #define RECORD_EVENT_TASK_DISPATCH
     #define RECORD_EVENT_TASK_CANCELLED
     #define RECORD_EVENT_TASK_PREEMPT
     #define RECORD_EVENT_TASK_MIGRATE
+    #define RECORD_EVENT_TASK_RUNNING
+    #define RECORD_EVENT_TASK_STOPPING
     #define RECORD_EVENT_SCHED_START
     #define RECORD_EVENT_SCHED_END
 #endif
@@ -23,6 +22,8 @@ enum sched_event_type {
     EVENT_TASK_CANCELLED, // When a task is cancelled on the DSQ 
     EVENT_TASK_PREEMPT,   // When a task is preempted
     EVENT_TASK_MIGRATE,   // When a task is migrated between CPUs (work stealing)
+    EVENT_TASK_RUNNING,   // When a task begins executing on a CPU
+    EVENT_TASK_STOPPING,  // When a task stops executing on a CPU
     EVENT_SCHED_END,      // When the scheduler terminates
 };
 
@@ -68,6 +69,19 @@ struct sched_event {
             u32 dst_cpu;
             dsq_id_t dsq;
         } EVENT_TASK_MIGRATE;
+        #endif
+        #ifdef RECORD_EVENT_TASK_RUNNING
+        struct {
+            u32 pid;
+            dsq_id_t dsq;
+        } EVENT_TASK_RUNNING;
+        #endif
+        #ifdef RECORD_EVENT_TASK_STOPPING
+        struct {
+            u32 pid;
+            u32 runnable;
+            dsq_id_t dsq;
+        } EVENT_TASK_STOPPING;
         #endif
     };
 };

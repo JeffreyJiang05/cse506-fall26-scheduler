@@ -30,7 +30,7 @@ LIBBPF_A = $(BLDD)/lib/libbpf.a
 INCS = -I$(INCD) -I$(BLDD)/include
 LIBS = -lelf -lz -lncursesw
 CFLAGS = -Wall -g -Wno-unused-parameter
-DFLAGS = -g -DVERBOSE -DCOLOR
+DFLAGS = -g -DVERBOSE -DCOLOR -D_RECORD_EVENTS_ALL
 BPF_FLAGS = 
 
 .PRECIOUS: $(BLDD)/bpf/%.bpf.o $(BLDD)/include/%.skel.h $(BLDD)/include/scx/*.h
@@ -64,7 +64,7 @@ $(BLDD)/%.o: $(SRCD)/%.c $(BUILD_VERSION_STAMP) $(SKELE) $(LIBBPF_A) $(BLDD)/inc
 	$(CC) $(CFLAGS) $(INCS) -c $< -o $@ 
 
 # Build BPF files
-$(BLDD)/bpf/%.bpf.o: $(SRCD)/bpf/%.bpf.c $(BLDD)/include/vmlinux.h | $(BLDD)/bpf
+$(BLDD)/bpf/%.bpf.o: $(SRCD)/bpf/%.bpf.c $(BUILD_VERSION_STAMP) $(BLDD)/include/vmlinux.h | $(BLDD)/bpf
 	$(CC) -g -O2 -target bpf -mcpu=v3 -D__TARGET_ARCH_x86 $(BPF_FLAGS) $(INCS) -c $< -o $@
 
 # Create $(BLDD)/include/scx and unpack scx includes

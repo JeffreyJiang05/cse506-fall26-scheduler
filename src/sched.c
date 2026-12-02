@@ -12,6 +12,7 @@
 #include <locale.h>
 #include <langinfo.h>
 #include <ncurses.h>
+#include <sys/stat.h>
 
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
@@ -26,6 +27,7 @@
  * Constants & user-space mirror types
  * ============================================================ */
 
+#define NS_PER_US 1000ULL
 #define NS_PER_MS 1000000ULL
 
 /* User-space versions of DSQ decode macros from types.h / util.h */
@@ -112,7 +114,9 @@ enum us_sched_event_type {
     US_EVENT_TASK_CANCELLED = 3,
     US_EVENT_TASK_PREEMPT   = 4,
     US_EVENT_TASK_MIGRATE   = 5,
-    US_EVENT_SCHED_END      = 6,
+    US_EVENT_TASK_RUNNING   = 6,
+    US_EVENT_TASK_STOPPING  = 7,
+    US_EVENT_SCHED_END      = 8,
 };
 
 /* Full event — mirrors struct sched_event */
@@ -126,6 +130,8 @@ struct us_sched_event {
         struct { uint32_t pid; uint64_t dsq; }                   cancelled;
         struct { uint32_t pid; uint64_t dsq; uint32_t victim; }  preempt;
         struct { uint32_t pid; uint32_t src_cpu; uint32_t dst_cpu; uint64_t dsq; } migrate;
+        struct { uint32_t pid; uint64_t dsq; }                   running;
+        struct { uint32_t pid; uint32_t runnable; uint64_t dsq; } stopping;
     };
 };
 
@@ -139,8 +145,8 @@ static const char help_msg[] =
 "Usage: %s [-h] [-t] [-o log-file] [-l config-file] [-q config-file] [-d config-file]\n"
 "\n"
 "  -l config-file  Configuration file for the latencies (in us) for each row of the DSQ grid\n"
-"  -q config-file  Configuration file for the time slices for each column of the DSQ grid\n"
-"  -d config-file  Configuration file for the DRR quanta for each row of the DSQ grid\n"
+"  -q config-file  Configuration file for the time slices (in us) for each column of the DSQ grid\n"
+"  -d config-file  Configuration file for the DRR quanta (in us) for each row of the DSQ grid\n"
 "  -o log-file     Output file to store scheduler event log\n"
 "  -t              Launch interactive ncurses TUI\n"
 "  -h              Display this help and exit\n";
@@ -156,8 +162,8 @@ static const char help_msg[] =
 static volatile sig_atomic_t exit_flag = 0;
 static FILE *event_log_file = NULL;
 static const __u32 default_latencies[GRID_NR_ROWS] = { 250, 500, 1000, 2000, 4000, 8000, 16000, 32000 };
-static const __u16 default_slices[GRID_NR_COLS] = { 1, 2, 4, 8, 16, 32, 64, 128 };
-static const __u16 default_drr[GRID_NR_ROWS] = { 512, 384, 256, 192, 128, 96, 64, 32 };
+static const __u32 default_slices[GRID_NR_COLS] = { 500, 1000, 2000, 4000, 8000, 16000, 32000, 64000 };
+static const __u32 default_drr[GRID_NR_ROWS] = { 512000, 384000, 320000, 256000, 192000, 128000, 96000, 64000 };
 
 /* ============================================================
  * libbpf print callback
@@ -247,22 +253,6 @@ static void process_args(int argc, char *argv[], struct sched_args *out) {
  * Configuration file parsing
  * ============================================================ */
 
-static int parse_u16(char *token, __u16 *value) {
-    int old_errno = errno;
-    int ret = -1;
-
-    errno = 0; 
-    char *end; 
-    long val = strtol((token), &end, 10); 
-    if (errno == 0 && end != token && val >= 0 && val <= UINT16_MAX) {
-        *value = (__u16) val;
-        ret = 0;
-    }
-
-    errno = old_errno;
-    return ret;
-}
-
 static int parse_u32(char *token, __u32 *value) {
     int old_errno = errno;
     int ret = -1;
@@ -277,41 +267,6 @@ static int parse_u32(char *token, __u32 *value) {
 
     errno = old_errno;
     return ret;
-}
-
-static int parse_file_u16(FILE *file, int nr_args, char *delimiter, __u16 *output) {
-    char *lineptr = NULL;
-    size_t n = 0;
-    ssize_t bytes_read = 0;
-
-    bytes_read = getline(&lineptr, &n, file);
-    if (bytes_read <= 0) {
-        if (lineptr) free(lineptr);
-        return -1;
-    }
-
-    char *iter = lineptr;
-    char *token = NULL; 
-    int nr_tokens = 0;
-
-    while (nr_tokens < nr_args && (token = strsep(&iter, delimiter)) != NULL) {
-        if (parse_u16(token, &output[nr_tokens]) == -1) {
-            warn("Failed to parse %s into u16", token);
-            free(lineptr);
-            return -1;
-        }
-        nr_tokens++;
-    }
-
-    if (nr_tokens != nr_args) {
-        warn("Tokens parsed != Expected number of tokens");
-        free(lineptr);
-        return -1;
-    }
-
-    info("Successfully parsed file");
-    free(lineptr);
-    return 0;
 }
 
 static int parse_file_u32(FILE *file, int nr_args, char *delimiter, __u32 *output) {
@@ -372,7 +327,7 @@ static void configure_timeslices(struct grid_bpf *skel, char *slices_file) {
     }
 
     FILE *file = fopen(slices_file, "r");
-    if (!file || parse_file_u16(file, GRID_NR_COLS, ":", &skel->rodata->slices[0]) == -1) {
+    if (!file || parse_file_u32(file, GRID_NR_COLS, ":", &skel->rodata->slices[0]) == -1) {
         warn("Problem handling %s (either problem with the file or file format). Resorting to default", slices_file);
         memcpy(&skel->rodata->slices[0], &default_slices[0], sizeof(default_slices[0]) * GRID_NR_COLS);
     }
@@ -387,7 +342,7 @@ static void configure_drr_quanta(struct grid_bpf *skel, char *drr_file) {
     }
 
     FILE *file = fopen(drr_file, "r");
-    if (!file || parse_file_u16(file, GRID_NR_ROWS, ":", &skel->rodata->drr_quanta[0]) == -1) {
+    if (!file || parse_file_u32(file, GRID_NR_ROWS, ":", &skel->rodata->drr_quanta[0]) == -1) {
         warn("Problem handling %s (either problem with the file or file format). Resorting to default", drr_file);
         memcpy(&skel->rodata->drr_quanta[0], &default_drr[0], sizeof(default_drr[0]) * GRID_NR_ROWS);
     }
@@ -396,6 +351,12 @@ static void configure_drr_quanta(struct grid_bpf *skel, char *drr_file) {
 
 static void configure_scheduler(struct grid_bpf *skel, struct sched_args *args) {
     skel->rodata->nr_cpus = libbpf_num_possible_cpus();
+    struct stat pid_ns_st;
+    if (stat("/proc/self/ns/pid", &pid_ns_st) == 0) {
+        skel->rodata->target_pid_ns_inum = (__u32)pid_ns_st.st_ino;
+    } else {
+        skel->rodata->target_pid_ns_inum = 0;
+    }
     configure_latency(skel, args->latency_config_filename);
     configure_timeslices(skel, args->slice_config_filename);
     configure_drr_quanta(skel, args->drr_config_filename);
@@ -403,9 +364,10 @@ static void configure_scheduler(struct grid_bpf *skel, struct sched_args *args) 
 
     info(" === SCHEDULER CONFIGURATION BEGIN ===");
     info(" NR_CPUS = %u", skel->rodata->nr_cpus);
+    info(" TARGET_PID_NS_INUM = %u", skel->rodata->target_pid_ns_inum);
     for (int i = 0; i < GRID_NR_ROWS; ++i) info(" LATENCY[%d] = %u us", i, skel->rodata->latency[i]);
-    for (int i = 0; i < GRID_NR_COLS; ++i) info(" SLICE[%d] = %u", i, skel->rodata->slices[i]);
-    for (int i = 0; i < GRID_NR_ROWS; ++i) info(" DRR_QUANTUM[%d] = %u", i, skel->rodata->drr_quanta[i]);
+    for (int i = 0; i < GRID_NR_COLS; ++i) info(" SLICE[%d] = %u us", i, skel->rodata->slices[i]);
+    for (int i = 0; i < GRID_NR_ROWS; ++i) info(" DRR_QUANTUM[%d] = %u us", i, skel->rodata->drr_quanta[i]);
     info(" === SCHEDULER CONFIGURATION END ===");
 }
 
@@ -421,6 +383,8 @@ static const char *event_type_name(uint32_t type) {
     case US_EVENT_TASK_CANCELLED: return "TASK_CANCELLED";
     case US_EVENT_TASK_PREEMPT:   return "TASK_PREEMPT";
     case US_EVENT_TASK_MIGRATE:   return "TASK_MIGRATE";
+    case US_EVENT_TASK_RUNNING:   return "TASK_RUNNING";
+    case US_EVENT_TASK_STOPPING:  return "TASK_STOPPING";
     case US_EVENT_SCHED_END:     return "SCHED_END";
     default:                      return "UNKNOWN";
     }
@@ -490,6 +454,25 @@ static void format_event_detail(const struct us_sched_event *ev, char *detail, s
         snprintf(detail, detail_sz,
                  "pid=%u src_cpu=%u dst_cpu=%u dsq=0x%llx (target_cpu=%u, row=%u, col=%u)",
                  ev->migrate.pid, ev->migrate.src_cpu, ev->migrate.dst_cpu,
+                 (unsigned long long)dsq,
+                 GRID_DSQ_CPU(dsq), GRID_DSQ_ROW(dsq), GRID_DSQ_COL(dsq));
+        break;
+    }
+    case US_EVENT_TASK_RUNNING: {
+        uint64_t dsq = ev->running.dsq;
+        snprintf(detail, detail_sz,
+                 "pid=%u dsq=0x%llx (cpu=%u, row=%u, col=%u)",
+                 ev->running.pid,
+                 (unsigned long long)dsq,
+                 GRID_DSQ_CPU(dsq), GRID_DSQ_ROW(dsq), GRID_DSQ_COL(dsq));
+        break;
+    }
+    case US_EVENT_TASK_STOPPING: {
+        uint64_t dsq = ev->stopping.dsq;
+        snprintf(detail, detail_sz,
+                 "pid=%u runnable=%u dsq=0x%llx (cpu=%u, row=%u, col=%u)",
+                 ev->stopping.pid,
+                 ev->stopping.runnable,
                  (unsigned long long)dsq,
                  GRID_DSQ_CPU(dsq), GRID_DSQ_ROW(dsq), GRID_DSQ_COL(dsq));
         break;

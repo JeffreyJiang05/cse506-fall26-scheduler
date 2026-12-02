@@ -111,6 +111,36 @@ static void submit_to_queue(struct sched_event *event) {
     #define report_event_EVENT_SCHED_END(...)
 #endif
 
+#ifdef RECORD_EVENT_TASK_RUNNING
+    #define report_event_EVENT_TASK_RUNNING(_, ...) do {    \
+        struct sched_event __ev = {                         \
+            .timestamp = bpf_ktime_get_ns(),                \
+            .type = EVENT_TASK_RUNNING,                     \
+            .EVENT_TASK_RUNNING = {                         \
+                __VA_ARGS__                                 \
+            }                                               \
+        };                                                  \
+        submit_to_queue(&__ev);                             \
+    } while (0)
+#else
+    #define report_event_EVENT_TASK_RUNNING(...)
+#endif
+
+#ifdef RECORD_EVENT_TASK_STOPPING
+    #define report_event_EVENT_TASK_STOPPING(_, ...) do {   \
+        struct sched_event __ev = {                         \
+            .timestamp = bpf_ktime_get_ns(),                \
+            .type = EVENT_TASK_STOPPING,                    \
+            .EVENT_TASK_STOPPING = {                        \
+                __VA_ARGS__                                 \
+            }                                               \
+        };                                                  \
+        submit_to_queue(&__ev);                             \
+    } while (0)
+#else
+    #define report_event_EVENT_TASK_STOPPING(...)
+#endif
+
 #define report_event(event, ...) CAT(report_event_, event)(event, ## __VA_ARGS__)
 
 #endif

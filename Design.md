@@ -89,8 +89,8 @@ The scheduler exposes three key configuration vectors across the 8 rows and 8 co
 | Parameter Vector          | Symbol | Dimensions                    | Description & Unit                                        | Default Progression                                   |
 | :------------------------ | :----- | :---------------------------- | :-------------------------------------------------------- | :---------------------------------------------------- |
 | **Target Latency Vector** | $l_i$  | Row Array ($i \in [0, 7]$)    | Maximum latency threshold assigned to row $i$ ($\mu$s)     | $\{250, 500, 1000, 2000, 4000, 8000, 16000, 32000\}$ ($250\,\mu\text{s}$ to $32\,\text{ms}$) |
-| **Time Slice Vector**     | $t_j$  | Column Array ($j \in [0, 7]$) | Allotted CPU execution quantum assigned to column $j$ (ms) | $\{1, 2, 4, 8, 16, 32, 64, 128\}$ (Powers of 2)      |
-| **DRR Quantum Vector**    | $q_i$  | Row Array ($i \in [0, 7]$)    | Deficit Round Robin replenishment quantum for row $i$     | $\{512, 384, 256, 192, 128, 96, 64, 32\}$ (Harmonic) |
+| **Time Slice Vector**     | $t_j$  | Column Array ($j \in [0, 7]$) | Allotted CPU execution quantum assigned to column $j$ ($\mu$s) | $\{1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000\}$ ($1\,\text{ms}$ to $128\,\text{ms}$) |
+| **DRR Quantum Vector**    | $q_i$  | Row Array ($i \in [0, 7]$)    | Deficit Round Robin replenishment quantum for row $i$ ($\mu$s) | $\{512000, 384000, 256000, 192000, 128000, 96000, 64000, 32000\}$ ($512\,\text{ms}$ down to $32\,\text{ms}$) |
 
 ### Command-Line Arguments
 
@@ -178,7 +178,7 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
   $$\text{deficit}_i \leftarrow \text{deficit}_i + q_i$$
 * **Deficit Bounding Rule:** In a single-task-per-dispatch CPU scheduler, deficit accumulation is capped to prevent deficit runaway and CPU hoarding:
   $$\text{deficit}_i \le q_i + t_{\max}$$
-  where $t_{\max} = \text{slices}[7] = 128\text{ ms}$.
+  where $t_{\max} = \text{slices}[7] = 128000\,\mu\text{s}$ ($128\text{ ms}$).
 * **Scheduling Condition:** A row can schedule a task in column $j$ if $\text{deficit}_i \ge t_j$. Upon dispatch, $\text{deficit}_i \leftarrow \text{deficit}_i - t_j$.
 * **Inter-Row Cursor:** On dispatch, `state->next_row_sched = (row + 1) % 8`. If all DRR iterations finish without a dispatch, `next_row_sched` is advanced to guarantee forward progress across rounds.
 
@@ -206,7 +206,7 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
    * Resolves target CPU: reads `scx_bpf_task_cpu(p)` (the CPU selected by `grid_select_cpu`).
    * If `task_metadata->on_queue` is already true (re-enqueue without dequeue), handles state consistency via `cpu_state_deq_task` on `prev_cpu`.
    * If waking up (`SCX_ENQ_WAKEUP`), updates row $i$ based on `sleep_flag`.
-   * Sets timeslice quantum: $t_c = \text{slices}[c] \times 10^6\text{ ns}$.
+   * Sets timeslice quantum: $t_c = \text{slices}[c] \times 1000\text{ ns}$.
    * Inserts task into target CPU's DSQ via `scx_bpf_dsq_insert(p, dsq, t_c, 0)`.
    * Updates target CPU summary bitmap and task counters via `cpu_state_enq_task`.
    * **Remote Core Wakeup:** If `target_cpu != bpf_get_smp_processor_id()`:
@@ -341,6 +341,6 @@ EVENT [38223020333870]: TASK_MIGRATE    pid=0 src_cpu=0 dst_cpu=1 dsq=0x1b (targ
 1. **Bitmap Consistency:** Bit $(i \times 8 + j)$ in `state->summary` is set to `1` if and only if `task_counters[i * 8 + j] > 0`.
 2. **Total Count Consistency:** For any CPU state, `total_tasks` equals the sum of all 64 elements in `task_counters`.
 3. **Queue Insertion Before Visibility:** A task is always inserted into `scx_bpf_dsq_insert` before `summary` or `task_counters` indicate occupancy.
-4. **Bounded DRR Deficit:** For all rows $i \in [0, 7]$, $\text{deficit}_i \in [0, q_i + 128]$. Deficit is strictly 0 whenever row $i$ has no runnable tasks.
+4. **Bounded DRR Deficit:** For all rows $i \in [0, 7]$, $\text{deficit}_i \in [0, q_i + 128000]$ ($\mu$s). Deficit is strictly 0 whenever row $i$ has no runnable tasks.
 5. **Work Stealing Safety:** A core failing to steal a task due to CPU affinity never mutates the target CPU's summary bitmap or DRR deficit.
 6. **Cross-CPU Isolation & Data Race Freedom:** Remote cores performing initial placement (`grid_select_cpu`), work stealing (`try_work_steal`), or remote enqueues (`grid_enqueue`) operate strictly on atomic fields (`total_tasks`, `task_counters`, `summary`) using `READ_ONCE` and atomic RMW instructions. Remote cores never mutate or read another CPU's private DRR scheduling state (`rows`, `next_row_sched`).
