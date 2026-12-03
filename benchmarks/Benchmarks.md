@@ -178,3 +178,65 @@ at `bin/grid_sched` in the background while noting the PID of this process so it
 benchmark completes. Similar for the EEVDF, run `cpustress` with the same parameters and increasing number 
 of working threads per messaging thread. Store this data as a CSV dumped into 
 `benchmarks/data/cpustress/grid.out` with the same header as before.
+
+## Does the Grid Scheduler Handle High-Latency Short-Running Processes Better Than EEVDF?
+
+### Research Question
+
+Does the grid scheduler handle high-latency-tolerant, short-running processes (periodic `nanosleep` workers) better than EEVDF without disrupting background batch throughput or latency-sensitive tasks?
+
+### Benchmark Script
+
+Benchmark implemented in `benchmarks/scripts/eval_high_lat_short.sh`
+
+### Benchmark Description
+
+`benchmarks/scripts/eval_high_lat_short.sh` begins by requesting sudo authentication via `sudo -v` for launching the grid scheduler, and ensures both `bin/grid_sched` (`prod` mode) and `benchmarks/synthetic/synthetic` are built. At the top of the script, customizable variables control the `synthetic` parameters (`CL_WORKERS`, `BATCH_WORKERS`, `COMPUTE_OPS`, `ITERATIONS`, `PERIOD_MS`, the sleepy-worker sweep `START_SLEEPY`/`END_SLEEPY`/`STEP_SLEEPY` controlling `-s`, `TRIALS`, and `COOL_DOWN_SEC`).
+
+The script first evaluates EEVDF by sweeping `-s` from `START_SLEEPY` to `END_SLEEPY` in increments of `STEP_SLEEPY`, executing `./benchmarks/synthetic/synthetic -q` for `TRIALS` iterations at each step with `COOL_DOWN_SEC` waits between runs. It logs the Basic Background system header and benchmark configuration variables, parses aggregate compute throughput (`mops`, in MOps/sec) and `CLWorker` wakeup latency statistics (`min`, `mean`, `p50`, `p95`, `p99`, `max` in $\mu\text{s}$), averages them across `TRIALS`, and writes a CSV to `benchmarks/data/high_lat_short/EEVDF.out` with header:
+
+`nr_sleepy_workers,avg_mops,avg_min_us,avg_mean_us,avg_p50_us,avg_p95_us,avg_p99_us,avg_max_us`
+
+Next, the script launches `bin/grid_sched` (`prod` mode) in the background (recording its PID for cleanup upon completion or exit), executes the identical `-s` sweep under the same parameters and cool-down intervals, and writes the averaged CSV results to `benchmarks/data/high_lat_short/grid.out` with the same header format.
+
+## Does the Grid Scheduler Handle Low-Latency Long-Running Processes Better Than EEVDF?
+
+### Research Question
+
+Does the grid scheduler handle low-latency, long-running processes (compute-heavy `futex`-synchronized workers) better than EEVDF under background batch contention?
+
+### Benchmark Script
+
+Benchmark implemented in `benchmarks/scripts/eval_low_lat_long.sh`
+
+### Benchmark Description
+
+`benchmarks/scripts/eval_low_lat_long.sh` begins by requesting sudo authentication via `sudo -v` for launching the grid scheduler, and ensures both `bin/grid_sched` (`prod` mode) and `benchmarks/synthetic/synthetic` are built. At the top of the script, customizable variables control the `synthetic` parameters: `-b` (`BATCH_WORKERS`, default `nr_cpus` to saturate all CPU cores), `-s` (`SLEEPY_WORKERS`, default `0`), `-w` (`COMPUTE_OPS`, default `20000` so `futex`-woken tasks execute long compute bursts), `-i` (`ITERATIONS`), `-p` (`PERIOD_MS`), the worker sweep (`START_CL`, `END_CL`, `STEP_CL` controlling `-c`), `TRIALS` (repetitions per `-c` step to reduce variance), and `COOL_DOWN_SEC` (at least `10` seconds between successive runs).
+
+The script first evaluates EEVDF by sweeping `-c` from `START_CL` to `END_CL` in increments of `STEP_CL`, executing `./benchmarks/synthetic/synthetic -q` for `TRIALS` iterations at each step with `COOL_DOWN_SEC` waits between runs. It logs the Basic Background system header and benchmark configuration variables, parses the `CLWorker` wakeup latency statistics (`min`, `mean`, `p50`, `p95`, `p99`, `max` in $\mu\text{s}$) and aggregate compute throughput (`mops`, in MOps/sec), averages them across `TRIALS`, and writes a CSV to `benchmarks/data/low_lat_long/EEVDF.out` with header:
+
+`nr_cl_workers,avg_min_us,avg_mean_us,avg_p50_us,avg_p95_us,avg_p99_us,avg_max_us,avg_mops`
+
+Next, the script launches `bin/grid_sched` (`prod` mode) in the background (recording its PID for cleanup upon completion or exit), executes the identical `-c` sweep under the same parameters and cool-down intervals, and writes the averaged CSV results to `benchmarks/data/low_lat_long/grid.out` with the same header format.
+
+## Does the Timeslice Configuration Largely Determine Grid Scheduler Tail Latency?
+
+### Research Question
+
+Does the grid scheduler's column timeslice configuration largely determine its tail wakeup latency under the `high_lat_short` contention workload?
+
+### Benchmark Script
+
+Benchmark implemented in `benchmarks/scripts/eval_timeslice_tail.sh`
+
+### Benchmark Description
+
+`benchmarks/scripts/eval_timeslice_tail.sh` begins by requesting sudo authentication via `sudo -v` and ensures both `bin/grid_sched` (`prod` mode) and `benchmarks/synthetic/synthetic` are built. At the top of the script, customizable variables define the `high_lat_short` workload parameters (`CL_WORKERS`, `BATCH_WORKERS`, `COMPUTE_OPS`, `ITERATIONS`, `PERIOD_MS`, `START_SLEEPY`/`END_SLEEPY`/`STEP_SLEEPY` controlling `-s`, `TRIALS`, and `COOL_DOWN_SEC`) alongside two column timeslice vectors: `DEFAULT_SLICES` (`500:1000:2000:4000:8000:16000:32000:64000`, the built-in default) and `SHORT_SLICES` (`500:1000:1500:2000:3000:4000:6000:8000`, the shortened distribution from `eval_high_lat_short.sh`).
+
+The script first launches `bin/grid_sched` (`prod` mode) with its default timeslice configuration, runs the `-s` sweep across `TRIALS` repetitions per step with `COOL_DOWN_SEC` waits, logs the Basic Background system header and active configuration, and writes the averaged `synthetic -q` CSV results to `benchmarks/data/timeslice_tail/default.out` with header:
+
+`nr_sleepy_workers,avg_mops,avg_min_us,avg_mean_us,avg_p50_us,avg_p95_us,avg_p99_us,avg_max_us`
+
+After stopping `grid_sched` and waiting `COOL_DOWN_SEC`, the script relaunches `bin/grid_sched` (`prod` mode) passing the shortened timeslice configuration via `-q`, runs the identical `-s` sweep under the same parameters, and writes the averaged CSV results to `benchmarks/data/timeslice_tail/short.out` with the same header format.
+
+

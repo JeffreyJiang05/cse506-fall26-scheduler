@@ -23,6 +23,7 @@ UEI_DEFINE(uei);
 // *========================== Useful Macros ==========================* //
 
 #define DRR_MAX_ITERATIONS 2
+#define MAX_PRIO_STREAK 4                      /* Max consecutive priority-row dispatches before DRR */
 #define WORK_STEAL_MAX_CPUS 4                  /* Max CPUs to probe during work stealing */
 #define WORK_STEAL_MIN_TASKS 2                 /* Minimum queued tasks on remote CPU before stealing */
 #define MIN_PREEMPT_EXEC_NS (250ULL * NS_PER_US) /* Min elapsed execution time before wakeup preemption */
@@ -335,12 +336,13 @@ s32 BPF_STRUCT_OPS(grid_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
     }
 
     s32 best_cpu = -1;
-    u32 min_tasks = (u32)-1;
+    u32 min_load = (u32)-1;
+    u32 start_cpu = (prev_cpu >= 0) ? (u32)prev_cpu : 0;
 
     for (u32 i = 0; i < 64; ++i) {
         if (i >= total)
             break;
-        u32 cand_cpu = ((u32)prev_cpu + i) % total;
+        u32 cand_cpu = (start_cpu + i) % total;
 
         if (!(cpus_mask & (1UL << (cand_cpu & 63))))
             continue;
@@ -349,16 +351,23 @@ s32 BPF_STRUCT_OPS(grid_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
         if (!state)
             continue;
 
-        /* Atomic read prevents tearing / data races with concurrent enqueues/dequeues */
+        /*
+         * Atomic reads prevent tearing / data races with concurrent updates.
+         * Account for both queued tasks (total_tasks) and whether a task is
+         * actively running (active_row_p1 > 0) so empty DSQs on busy CPUs do
+         * not falsely tie with truly unoccupied CPUs.
+         */
         u32 tasks = READ_ONCE(state->total_tasks);
+        u32 active = (READ_ONCE(state->active_row_p1) > 0) ? 1 : 0;
+        u32 load = tasks + active;
 
-        if (tasks == 0) {
-            /* Found an empty dispatch grid: immediately select this CPU */
+        if (load == 0) {
+            /* Found a truly unoccupied CPU: immediately select it */
             return (s32)cand_cpu;
         }
 
-        if (tasks < min_tasks) {
-            min_tasks = tasks;
+        if (load < min_load) {
+            min_load = load;
             best_cpu = (s32)cand_cpu;
         }
     }
@@ -673,11 +682,36 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
 }
 
 /*
+ * Helper for local dispatch: finds the next schedulable column in a non-empty row
+ * starting from next_col_sched whose slice cost fits within row's DRR deficit.
+ * Must only be called on the local CPU inside grid_dispatch().
+ */
+static __always_inline s32 find_schedulable_col(struct cpu_state *state, u32 row) {
+    u32 start_col = cpu_state_row_metadata(state, row).next_col_sched;
+    if (start_col >= GRID_NR_COLS)
+        start_col = 0;
+
+    for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
+        u32 col = (start_col + ci) % GRID_NR_COLS;
+        if (col >= GRID_NR_COLS)
+            continue;
+        if (!(state->summary & SUMMARY_ROW_COL(row, col)))
+            continue;
+        if (drr_can_schedule(state, row, slices[col]))
+            return (s32)col;
+    }
+
+    return -1;
+}
+
+/*
  * grid_dispatch: Select a task to run using the two-tier fairness engine.
+ *   - Bounded Priority Streak for latency-critical rows (Rows 0..DEFAULT_ROW-1)
+ *     up to MAX_PRIO_STREAK consecutive dispatches
  *   - Inter-row Deficit Round Robin across all rows (weighted by drr_quanta[])
  *   - Intra-row Standard Round Robin across columns
  *
- * If the local grid is empty, attempt work stealing from remote CPUs.
+ * If the local grid is empty, reset prio_streak and attempt work stealing.
  */
 void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
     struct cpu_state *state = get_cpu_state();
@@ -688,6 +722,7 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
      * If local grid is completely empty, steal from remote CPUs.
      */
     if (!state->summary) {
+        state->prio_streak = 0;
         try_work_steal(cpu, state);
         return;
     }
@@ -696,40 +731,60 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
 
     u32 target_row = (u32)-1;
     u32 target_col = (u32)-1;
+    bool is_prio_fastpath = false;
 
     /*
-     * Unified DRR dispatch across all rows (0..7), starting from next_row_sched.
-     * Latency-sensitive rows receive higher drr_quanta[] while lower rows remain
-     * starvation-free.
+     * Bounded Priority Streak for Latency-Critical Rows (Rows 0..DEFAULT_ROW-1):
+     * Dispatch interactive rows ahead of DRR up to MAX_PRIO_STREAK consecutive
+     * turns so wakeup preemptions take effect immediately while guaranteeing a
+     * fair DRR pass whenever the streak limit is reached.
      */
-    u32 start_row = state->next_row_sched;
-    if (start_row >= GRID_NR_ROWS) start_row = 0;
-
-    for (u32 iter = 0; iter < DRR_MAX_ITERATIONS; ++iter) {
-        for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
-            u32 row = (start_row + ri) % GRID_NR_ROWS;
-            if (row >= GRID_NR_ROWS) continue;
-
-            if (!(state->summary & grid_row_masks[row])) {
-                cpu_state_row_metadata(state, row).deficit = 0;
+    if (state->prio_streak < MAX_PRIO_STREAK &&
+        (state->summary & (grid_row_masks[0] | grid_row_masks[1] | grid_row_masks[2]))) {
+        for (u32 prio_row = 0; prio_row < DEFAULT_ROW; ++prio_row) {
+            if (!(state->summary & grid_row_masks[prio_row])) {
+                cpu_state_row_metadata(state, prio_row).deficit = 0;
                 continue;
             }
 
-            drr_apply_quantum(state, row, drr_quanta[row]);
+            s32 col = find_schedulable_col(state, prio_row);
+            if (col < 0) {
+                drr_apply_quantum(state, prio_row, drr_quanta[prio_row]);
+                col = find_schedulable_col(state, prio_row);
+            }
+            if (col >= 0) {
+                target_row = prio_row;
+                target_col = (u32)col;
+                is_prio_fastpath = true;
+                break;
+            }
+        }
+    }
 
-            u32 start_col = cpu_state_row_metadata(state, row).next_col_sched;
-            if (start_col >= GRID_NR_COLS) start_col = 0;
+    /*
+     * Fair DRR dispatch across all rows (0..7), starting from next_row_sched.
+     * Runs when priority streak is exhausted or no latency-critical row was chosen.
+     */
+    if (target_row >= GRID_NR_ROWS) {
+        u32 start_row = state->next_row_sched;
+        if (start_row >= GRID_NR_ROWS) start_row = 0;
 
-            for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-                u32 col = (start_col + ci) % GRID_NR_COLS;
-                if (col >= GRID_NR_COLS) continue;
-                if (!(state->summary & SUMMARY_ROW_COL(row, col)))
+        for (u32 iter = 0; iter < DRR_MAX_ITERATIONS; ++iter) {
+            for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
+                u32 row = (start_row + ri) % GRID_NR_ROWS;
+                if (row >= GRID_NR_ROWS) continue;
+
+                if (!(state->summary & grid_row_masks[row])) {
+                    cpu_state_row_metadata(state, row).deficit = 0;
                     continue;
+                }
 
-                u32 cost = slices[col];
-                if (drr_can_schedule(state, row, cost)) {
+                drr_apply_quantum(state, row, drr_quanta[row]);
+
+                s32 col = find_schedulable_col(state, row);
+                if (col >= 0) {
                     target_row = row;
-                    target_col = col;
+                    target_col = (u32)col;
                     break;
                 }
             }
@@ -737,17 +792,22 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
             if (target_row < GRID_NR_ROWS)
                 break;
         }
-
-        if (target_row < GRID_NR_ROWS)
-            break;
     }
 
     if (target_row < GRID_NR_ROWS && target_col < GRID_NR_COLS) {
         dsq_id_t dsq = GRID_DSQ_ID(cpu, GRID_DSQ_COORD(target_row, target_col));
         if (scx_bpf_dsq_move_to_local(dsq)) {
             drr_apply_cost(state, target_row, slices[target_col]);
-            state->next_row_sched = (target_row + 1) % GRID_NR_ROWS;
+            if (is_prio_fastpath) {
+                state->prio_streak += 1;
+            } else {
+                state->prio_streak = 0;
+                state->next_row_sched = (target_row + 1) % GRID_NR_ROWS;
+            }
             cpu_state_deq_task(state, dsq);
+            if (!(state->summary & grid_row_masks[target_row])) {
+                cpu_state_row_metadata(state, target_row).deficit = 0;
+            }
             cpu_state_row_metadata(state, target_row).next_col_sched = (target_col + 1) % GRID_NR_COLS;
 
             report_event(EVENT_TASK_DISPATCH,
@@ -761,8 +821,9 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
 
     /*
      * If all iterations finished without scheduling a task, advance
-     * the row pointer so subsequent dispatches try the next row.
+     * the row pointer and reset prio_streak to guarantee forward progress.
      */
+    state->prio_streak = 0;
     state->next_row_sched = (state->next_row_sched + 1) % GRID_NR_ROWS;
 }
 

@@ -61,7 +61,7 @@ ensure_sched_build() {
     fi
 }
 
-# Starts grid_sched in the background (optional $1: -o event_log_path, optional $2: stderr_log).
+# Starts grid_sched in the background (optional $1: -o event_log_path, optional $2: stderr_log, $3+: extra grid_sched flags).
 start_grid_sched() {
     local event_log="${1:-}"
     local err_log="${2:-/dev/null}"
@@ -69,6 +69,10 @@ start_grid_sched() {
 
     if [[ -n "$event_log" ]]; then
         args+=(-o "$event_log")
+    fi
+    if [[ $# -gt 2 ]]; then
+        shift 2
+        args+=("$@")
     fi
 
     sudo "$REPO_ROOT/bin/grid_sched" "${args[@]}" >/dev/null 2>"$err_log" &
@@ -107,5 +111,67 @@ stop_grid_sched() {
         fi
         sleep 0.1
         tries=$((tries + 1))
+    done
+}
+
+# Sweeps a single flag on benchmarks/synthetic/synthetic, averages quiet metrics across
+# trials, and writes the system header + config line + CSV rows to $outfile.
+run_synthetic_sweep() {
+    local label="$1"
+    local outfile="$2"
+    local config_line="$3"
+    local csv_header="$4"
+    local sweep_flag="$5"
+    local start_val="$6"
+    local end_val="$7"
+    local step_val="$8"
+    local trials="$9"
+    local cool_down="${10}"
+    local col_order="${11}"
+    shift 11
+    local extra_args=("$@")
+
+    write_system_header "$outfile"
+    {
+        printf '%s\n\n%s\n' "$config_line" "$csv_header"
+    } >> "$outfile"
+
+    local val
+    for ((val = start_val; val <= end_val; val += step_val)); do
+        local trial_lines=""
+        local trial
+        for ((trial = 1; trial <= trials; trial++)); do
+            echo "[*] [$label] Running synthetic ${sweep_flag} ${val} ${extra_args[*]} (trial ${trial}/${trials})..."
+            local line
+            line="$("$REPO_ROOT/benchmarks/synthetic/synthetic" "$sweep_flag" "$val" "${extra_args[@]}" -q)"
+            trial_lines+="${line}"$'\n'
+
+            echo "[*] [$label] Cooling down for ${cool_down}s..."
+            sleep "$cool_down"
+        done
+
+        python3 - "$val" "$col_order" "$trial_lines" >> "$outfile" << 'PYEOF'
+import re
+import sys
+
+val = sys.argv[1]
+col_order = sys.argv[2]
+lines = [l for l in sys.argv[3].splitlines() if l.strip()]
+
+keys = ("min", "mean", "p50", "p95", "p99", "max", "mops")
+totals = {k: 0.0 for k in keys}
+for line in lines:
+    kv = dict(re.findall(r"(\w+)=([0-9.]+)", line))
+    for k in keys:
+        totals[k] += float(kv[k])
+
+n = len(lines)
+avgs = {k: f"{totals[k] / n:.2f}" for k in keys}
+if col_order == "mops_first":
+    cols = [val, avgs["mops"], avgs["min"], avgs["mean"], avgs["p50"], avgs["p95"], avgs["p99"], avgs["max"]]
+else:
+    cols = [val, avgs["min"], avgs["mean"], avgs["p50"], avgs["p95"], avgs["p99"], avgs["max"], avgs["mops"]]
+print(",".join(cols))
+PYEOF
     done
 }

@@ -105,6 +105,7 @@ struct us_cpu_state {
     uint32_t task_counters[GRID_SIZE];
     uint32_t next_row_sched;
     uint32_t active_row_p1;
+    uint32_t prio_streak;
 };
 
 /* Event types — mirrors enum sched_event_type */

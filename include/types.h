@@ -155,6 +155,8 @@ struct cpu_state {
 	u32 next_row_sched;
 	// Currently executing row + 1 (0 = idle), written locally / read atomically remotely
 	u32 active_row_p1;
+	// Consecutive priority-row dispatches on local CPU (only accessed locally in grid_dispatch)
+	u32 prio_streak;
 };
 
 #define cpu_state_row_metadata(cpu_state, row) ((cpu_state)->rows[(row)])

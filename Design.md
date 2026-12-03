@@ -55,6 +55,7 @@ struct cpu_state {
     u32 task_counters[64];                /* Exact runnable task count per DSQ cell */
     u32 next_row_sched;                   /* Inter-row DRR cursor pointer (0..7) */
     u32 active_row_p1;                    /* Running row + 1 (0 = idle), written locally / read atomically */
+    u32 prio_streak;                      /* Consecutive priority-row dispatches on local CPU */
 };
 
 struct task_metadata {
@@ -74,7 +75,7 @@ To avoid phantom occupancy bits, counter underflows, and race conditions between
 1. **Strict Enqueue Ordering:** In `grid_enqueue`, tasks are physically inserted into the kernel DSQ via `scx_bpf_dsq_insert` **before** the occupancy bit is set in `state->summary`. This guarantees that any core observing a set bit in `summary` will never encounter an empty DSQ.
 2. **Atomic Counter-First Update:** When setting occupancy, `cpu_state_enq_task` increments `task_counters[coord]` and `total_tasks` using atomic additions (`__sync_fetch_and_add`) before asserting the bit in `summary` (`__sync_fetch_and_or`).
 3. **Underflow-Safe Atomic Dequeue with Double-Check:** `cpu_state_deq_task` decrements `task_counters[coord]` and `total_tasks` using atomic Compare-And-Swap (`__sync_val_compare_and_swap`) loops. When the cell counter transitions from $1 \to 0$, it atomically clears the bit in `summary` (`__sync_fetch_and_and`). It then performs a double-check on `task_counters[coord] > 0`: if a concurrent enqueue incremented the counter in the interleaved window, the bit is immediately reasserted to heal the bitmap.
-4. **Local-Only Row Deficit Mutation:** Per-row scheduling state (`rows[row].deficit` and `rows[row].next_col_sched`) is exclusively mutated by the local CPU in `grid_dispatch`. Remote CPUs executing `cpu_state_deq_task` during work stealing or re-enqueue cleanup only touch atomic counters (`task_counters`, `total_tasks`, `summary`) and never write to `rows`, completely eliminating cross-CPU data races on DRR deficits.
+4. **Local-Only Row & Streak Mutation:** Per-row scheduling state (`rows[row].deficit` and `rows[row].next_col_sched`) and `prio_streak` are exclusively mutated by the local CPU in `grid_dispatch`. Remote CPUs executing `cpu_state_deq_task` during work stealing or re-enqueue cleanup only touch atomic counters (`task_counters`, `total_tasks`, `summary`) and never write to `rows` or `prio_streak`, completely eliminating cross-CPU data races on DRR deficits and streak counters.
 5. **Cross-CPU Read Safety:** In cross-core operations (`grid_select_cpu`, `grid_enqueue`, and `try_work_steal`), remote metrics (`total_tasks`, `summary`, `active_row_p1`) are loaded using atomic relaxed reads (`READ_ONCE`) and updated locally via `WRITE_ONCE` or atomic RMW instructions, preventing compiler tearing and cache incoherencies.
 6. **Idle Direct-Dispatch Isolation:** When `grid_select_cpu` direct-dispatches a waking task to `SCX_DSQ_LOCAL`, `task_metadata->on_queue` stays `false` and the target CPU's custom grid DSQs (`summary`, `task_counters`, `total_tasks`) are left untouched, preserving exact DSQ occupancy consistency.
 
@@ -148,11 +149,18 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
 [ grid_dispatch ]
        │
        ▼
- ┌───────────────┐        Yes        ┌────────────────────────┐
- │ summary == 0? ├──────────────────►│     try_work_steal     │
- └───────┬───────┘                   └────────────────────────┘
+ ┌───────────────┐        Yes        ┌──────────────────────────────────┐
+ │ summary == 0? ├──────────────────►│ prio_streak = 0; try_work_steal  │
+ └───────┬───────┘                   └──────────────────────────────────┘
          │ No
          ▼
+ ┌────────────────────────────────────────────────────────────┐
+ │  Bounded Priority Streak (Rows 0..2, prio_streak < 4):     │
+ │  If any latency-critical row is active & fits deficit:     │
+ │    Dispatch immediately; prio_streak += 1                  │
+ └────────────────────────┬───────────────────────────────────┘
+                          │ Otherwise (streak exhausted / empty)
+                          ▼
  ┌────────────────────────────────────────────────────────────┐
  │  Inter-Row Fairness: Deficit Round Robin (DRR)             │
  │  Iterate rows from next_row_sched:                         │
@@ -169,9 +177,9 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
                           ▼
                   Dispatch Task:
             scx_bpf_dsq_move_to_local()
-            deficit[row] -= cost
+            deficit[row] -= cost (clear to 0 if row now empty)
             next_col_sched = (col + 1) % 8
-            next_row_sched = (row + 1) % 8
+            (DRR turn: prio_streak = 0; next_row_sched = (row + 1) % 8)
 ```
 
 #### Inter-Row Fairness: Deficit Round Robin (DRR)
@@ -196,9 +204,9 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
    * Triggered when a task wakes up or is newly created/forked.
    * Reads `p->cpus_ptr` once before CPU probing to avoid per-CPU `BPF_CORE_READ` overhead.
    * **Idle Fast Path (`SCX_DSQ_LOCAL`):** Checks `prev_cpu` first via `scx_bpf_test_and_clear_cpu_idle(prev_cpu)` (when permitted by the pre-read affinity mask) to preserve cache locality, falling back to `scx_bpf_pick_idle_cpu(p->cpus_ptr, 0)`. When an idle CPU is claimed and `!task_metadata->on_queue`, prepares `task_metadata` (DSQ coordinates, Y-axis `sleep_flag` classification, `timeslice_duration`, `enqueue_time`, `on_queue = false`) and direct-dispatches the task into the kernel's `SCX_DSQ_LOCAL` via `scx_bpf_dsq_insert`, bypassing grid DSQ insertion, atomic bitmap/counter updates, and `grid_dispatch`.
-   * **Least-Loaded Grid Fallback:** Only when no idle CPU is available, scans online CPUs starting from `prev_cpu` (checking the pre-read affinity mask inline) to select the CPU with the fewest runnable tasks currently in its dispatch grid:
-     $$\text{target\_cpu} = \arg\min_{c \in \text{cpus\_allowed}(p)} (\text{state}_c\to\text{total\_tasks})$$
-   * **Cache Locality Tie-Breaking & Atomic Read:** Starting the ring probe at `prev_cpu` keeps ties on the previous CPU, reading each candidate core's `total_tasks` with `READ_ONCE`.
+   * **Least-Loaded Grid Fallback:** Only when no idle CPU is available, scans online CPUs starting from `prev_cpu` (checking the pre-read affinity mask inline) to select the CPU with the fewest combined active and queued tasks:
+     $$\text{target\_cpu} = \arg\min_{c \in \text{cpus\_allowed}(p)} \left(\text{state}_c\to\text{total\_tasks} + \mathbb{1}[\text{state}_c\to\text{active\_row\_p1} > 0]\right)$$
+   * **Cache Locality Tie-Breaking & Atomic Read:** Starting the ring probe at `prev_cpu` keeps ties on the previous CPU, reading each candidate core's `total_tasks` and `active_row_p1` with `READ_ONCE` so an idle DSQ on a busy core does not falsely tie with an unoccupied core.
 2. **Deschedule Event (`grid_stopping`):**
    * Clears `state->active_row_p1 = 0` via `WRITE_ONCE` on the local CPU.
    * Computes actual execution duration $T = \text{now} - \text{timeslice\_start}$.
@@ -219,10 +227,11 @@ To prevent task starvation and comply with eBPF's strict 30-second runnable task
      $$(i_{\text{wake}} < i_{\text{curr}}) \quad \land \quad (T_{\text{elapsed}} \ge T_{\text{min\_preempt}}) \quad \land \quad (T_{\text{rem}} > l_{\text{wake}})$$
      where $T_{\text{elapsed}} = \text{now} - t_{\text{curr\_start}}$, $T_{\text{min\_preempt}} = 250\,\mu\text{s}$ (`MIN_PREEMPT_EXEC_NS`), $T_{\text{rem}} = t_{\text{curr\_slice}} - T_{\text{elapsed}}$, and $l_{\text{wake}} = \text{latency}[i_{\text{wake}}] \times 1000\text{ ns}$. Requiring strict row superiority ($i_{\text{wake}} < i_{\text{curr}}$) and a minimum execution floor prevents same-row ping-pong preemption while protecting latency targets against lower-urgency tasks.
 5. **Dispatch Event (`grid_dispatch`):**
-   * If `state->summary == 0`, invokes `try_work_steal`.
-   * **Unified Fair DRR Dispatch:** Iterates across all rows `0..7` starting from `state->next_row_sched` via DRR inter-row selection and RR intra-row selection across columns. Latency-sensitive rows receive proportionally larger DRR quanta (`drr_quanta[]`), preserving preferential service while eliminating unbounded priority starvation of lower rows.
+   * If `state->summary == 0`, resets `prio_streak = 0` and invokes `try_work_steal`.
+   * **Bounded Priority Streak (`MAX_PRIO_STREAK = 4`):** When `state->prio_streak < MAX_PRIO_STREAK` and any latency-critical row $i \in [0, \text{DEFAULT\_ROW}-1]$ is active, scans Rows `0..2` ahead of `next_row_sched` (replenishing deficit up to `DRR_MAX_DEFICIT` if needed) so wakeup preemptions dispatch immediately without waiting behind lower-row slices. Increments `prio_streak += 1`.
+   * **Fair DRR Fallback:** Whenever `prio_streak >= MAX_PRIO_STREAK` or Rows `0..2` cannot supply a task, iterates across all rows `0..7` starting from `state->next_row_sched` via DRR inter-row selection and RR intra-row selection, resetting `prio_streak = 0` and advancing `next_row_sched = (row + 1) % 8`.
    * Moves task to CPU local queue via `scx_bpf_dsq_move_to_local(dsq)`.
-   * Deducts cost from row deficit, decrements counters via `cpu_state_deq_task`, advances row and column pointers, and reports `EVENT_TASK_DISPATCH`.
+   * Deducts cost from row deficit, decrements counters via `cpu_state_deq_task` (resetting the row's deficit to `0` if that row becomes empty), advances `next_col_sched`, and reports `EVENT_TASK_DISPATCH`.
 6. **Running Event (`grid_running`):**
    * Records execution start timestamp: `timeslice_start = bpf_ktime_get_ns()`.
    * Clears `on_queue = false`.
@@ -344,4 +353,4 @@ EVENT [38223020333870]: TASK_MIGRATE    pid=0 src_cpu=0 dst_cpu=1 dsq=0x1b (targ
 3. **Queue Insertion Before Visibility:** A task is always inserted into `scx_bpf_dsq_insert` before `summary` or `task_counters` indicate occupancy.
 4. **Bounded DRR Deficit:** For all rows $i \in [0, 7]$, $\text{deficit}_i \in [0, q_i + 128000]$ ($\mu$s). Deficit is strictly 0 whenever row $i$ has no runnable tasks.
 5. **Work Stealing Safety:** A core failing to steal a task due to CPU affinity never mutates the target CPU's summary bitmap or DRR deficit.
-6. **Cross-CPU Isolation & Data Race Freedom:** Remote cores performing initial placement (`grid_select_cpu`), work stealing (`try_work_steal`), or remote enqueues (`grid_enqueue`) operate strictly on atomic fields (`total_tasks`, `task_counters`, `summary`, `active_row_p1`) using `READ_ONCE` and atomic RMW instructions (`active_row_p1` is only written by its owning local CPU via `WRITE_ONCE`). Remote cores never mutate or read another CPU's private DRR scheduling state (`rows`, `next_row_sched`), and `SCX_DSQ_LOCAL` fast-path dispatches leave grid DSQ counters and bitmaps untouched.
+6. **Cross-CPU Isolation & Data Race Freedom:** Remote cores performing initial placement (`grid_select_cpu`), work stealing (`try_work_steal`), or remote enqueues (`grid_enqueue`) operate strictly on atomic fields (`total_tasks`, `task_counters`, `summary`, `active_row_p1`) using `READ_ONCE` and atomic RMW instructions (`active_row_p1` is only written by its owning local CPU via `WRITE_ONCE`). Remote cores never mutate or read another CPU's private DRR/streak scheduling state (`rows`, `next_row_sched`, `prio_streak`), and `SCX_DSQ_LOCAL` fast-path dispatches leave grid DSQ counters and bitmaps untouched.
