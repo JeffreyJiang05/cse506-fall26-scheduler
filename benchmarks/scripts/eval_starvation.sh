@@ -45,16 +45,49 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Sums /proc/<pid>/task/*/schedstat -> "<exec_ms> <wait_ms> <slices>"
+# Sums /proc/<pid>/task/*/schedstat (and any descendant processes) -> "<exec_ms> <wait_ms> <slices>"
 sample_pid_schedstat() {
-    local pid="$1"
-    if [[ -z "$pid" || ! -d "/proc/$pid/task" ]]; then
+    local root_pid="$1"
+    if [[ -z "$root_pid" || ! -d "/proc/$root_pid/task" ]]; then
         printf '0.000 0.000 0\n'
         return
     fi
+
+    local -a pids=("$root_pid")
+    local idx=0 p tid_children children_line child
+    while (( idx < ${#pids[@]} )); do
+        p="${pids[$idx]}"
+        idx=$((idx + 1))
+        for tid_children in /proc/"$p"/task/*/children; do
+            children_line=""
+            IFS= read -r children_line <"$tid_children" 2>/dev/null || true
+            [[ -n "$children_line" ]] || continue
+            for child in $children_line; do
+                if [[ -d "/proc/$child/task" ]]; then
+                    pids+=("$child")
+                fi
+            done
+        done
+    done
+
+    local -a stat_files=()
+    local sf
+    for p in "${pids[@]}"; do
+        for sf in /proc/"$p"/task/*/schedstat; do
+            if [[ -r "$sf" ]]; then
+                stat_files+=("$sf")
+            fi
+        done
+    done
+
+    if (( ${#stat_files[@]} == 0 )); then
+        printf '0.000 0.000 0\n'
+        return
+    fi
+
     awk '{ exec += $1; wait_ns += $2; slices += $3 }
          END { printf "%.3f %.3f %d\n", exec / 1e6, wait_ns / 1e6, slices }' \
-         /proc/"$pid"/task/*/schedstat 2>/dev/null || printf '0.000 0.000 0\n'
+         "${stat_files[@]}" 2>/dev/null || printf '0.000 0.000 0\n'
 }
 
 run_starvation_trial() {
@@ -80,7 +113,7 @@ run_starvation_trial() {
 
         if [[ $sys_started -eq 0 ]] && awk "BEGIN { exit !($elapsed_s >= $SYSBENCH_DELAY_SEC) }"; then
             echo "[*] [$sched_name] Launching sysbench fileio at t=${elapsed_s}s..."
-            (cd "$SYSBENCH_WORKDIR" && "${taskset_prefix[@]}" "$REPO_ROOT/benchmarks/sysbench/src/sysbench" fileio "${SYSBENCH_RUN_FLAGS[@]}" run >/dev/null 2>&1) &
+            (cd "$SYSBENCH_WORKDIR" && exec "${taskset_prefix[@]}" "$REPO_ROOT/benchmarks/sysbench/src/sysbench" fileio "${SYSBENCH_RUN_FLAGS[@]}" run >/dev/null 2>&1) &
             SYSBENCH_PID=$!
             sys_started=1
         fi

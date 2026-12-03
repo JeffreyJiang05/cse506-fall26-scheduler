@@ -23,7 +23,9 @@ UEI_DEFINE(uei);
 // *========================== Useful Macros ==========================* //
 
 #define DRR_MAX_ITERATIONS 2
-#define WORK_STEAL_MAX_CPUS 4  /* Max CPUs to probe during work stealing */
+#define WORK_STEAL_MAX_CPUS 4                  /* Max CPUs to probe during work stealing */
+#define WORK_STEAL_MIN_TASKS 2                 /* Minimum queued tasks on remote CPU before stealing */
+#define MIN_PREEMPT_EXEC_NS (250ULL * NS_PER_US) /* Min elapsed execution time before wakeup preemption */
 
 /**
  * Assigns the task to a specific CPU. Updates the task_metadata->dsq_id
@@ -171,30 +173,18 @@ static inline void set_task_sleep_flag(struct task_struct *p, u32 flag) {
 }
 
 /*
- * sys_enter_futex — synchronization primitives (mutexes, condvars).
- * Maps to row 0 (highest latency priority).
+ * Unified sys_enter handler for Y-axis syscall latency classification.
+ * Consolidated into a single program to minimize per-syscall BPF invocation overhead.
  */
 SEC("tp_btf/sys_enter")
-int BPF_PROG(grid_sys_enter_futex, struct pt_regs *regs, long id) {
-    /* __NR_futex = 202 on x86_64 */
-    if (id != 202)
-        return 0;
-    struct task_struct *p = (struct task_struct *)bpf_get_current_task_btf();
-    set_task_sleep_flag(p, SLEEP_FLAG_FUTEX);
-    return 0;
-}
-
-/*
- * sys_enter for read/write/poll classification.
- * We use a single sys_enter handler and switch on the syscall number
- * to minimize the number of attached programs.
- */
-SEC("tp_btf/sys_enter")
-int BPF_PROG(grid_sys_enter_io, struct pt_regs *regs, long id) {
+int BPF_PROG(grid_sys_enter, struct pt_regs *regs, long id) {
     struct task_struct *p;
     u32 flag;
 
     switch (id) {
+    case 202:  /* __NR_futex */
+        flag = SLEEP_FLAG_FUTEX;
+        break;
     case 0:    /* __NR_read */
     case 17:   /* __NR_pread64 */
     case 19:   /* __NR_readv */
@@ -273,30 +263,76 @@ void BPF_STRUCT_OPS(grid_exit, struct scx_exit_info *ei) {
 }
 
 /**
- * Checks whether a task is permitted to run on a given CPU based on its affinity mask.
+ * Initializes/updates task_metadata DSQ coordinates, consumes Y-axis sleep_flag
+ * on wakeups, and computes the timeslice duration and enqueue timestamp.
  */
-static inline bool task_can_run_on_cpu(struct task_struct *p, u32 cpu) {
-    const cpumask_t *cpus_ptr = BPF_CORE_READ(p, cpus_ptr);
-    if (!cpus_ptr)
-        return true;
-    u32 word = cpu / 64;
-    u32 bit = cpu % 64;
-    if (word >= 8)
-        return false;
-    unsigned long mask = BPF_CORE_READ(cpus_ptr, bits[word]);
-    return (mask & (1UL << bit)) != 0;
+static __always_inline dsq_id_t prepare_task_for_cpu(struct task_metadata *task_metadata, u32 cpu, bool is_wakeup) {
+    if (!is_task_metadata_initialized(task_metadata)) {
+        task_metadata->dsq_id = GRID_DSQ_COORD(DEFAULT_ROW, DEFAULT_COL);
+    }
+
+    /*
+     * Y-Axis: On wakeup, read the sleep_flag set by syscall tracepoint
+     * handlers to compute the target row index.
+     */
+    if (is_wakeup) {
+        u32 flag = task_metadata->sleep_flag;
+        u32 new_row = (flag < 8) ? sleep_flag_to_row[flag] : DEFAULT_ROW;
+        u32 cur_col = GRID_DSQ_COL(task_metadata->dsq_id);
+        task_metadata->dsq_id = GRID_DSQ_COORD(new_row, cur_col);
+        task_metadata->sleep_flag = SLEEP_FLAG_NONE;
+    }
+
+    /*
+     * Extract coordinate cleanly (0..63) to prevent previous CPU ID
+     * bits from nesting into the new DSQ ID across migrations.
+     */
+    u32 coord = GRID_DSQ_IDX(task_metadata->dsq_id);
+    dsq_id_t dsq = GRID_DSQ_ID(cpu, coord);
+    task_metadata->dsq_id = dsq;
+
+    u32 col = GRID_DSQ_COL(dsq);
+    if (col >= GRID_NR_COLS) col = DEFAULT_COL;
+    task_metadata->timeslice_duration = (u64)slices[col] * NS_PER_US;
+    task_metadata->enqueue_time = bpf_ktime_get_ns();
+
+    return dsq;
 }
 
 /**
  * Initial Task Placement & Wakeup CPU Selection (Design §Initial Task Placement):
- * When a task wakes up or is created/forked, select the CPU with the fewest
- * runnable tasks currently in its dispatch grid, respecting CPU affinity masks.
- * Starts search from prev_cpu to preserve cache locality on ties.
+ * Fast path: probes prev_cpu via scx_bpf_test_and_clear_cpu_idle() for cache locality,
+ * falling back to scx_bpf_pick_idle_cpu(). When an idle CPU is claimed, direct-dispatches
+ * into SCX_DSQ_LOCAL (skipping grid DSQ insertion and atomic grid counters).
+ * Fallback: when all CPUs are busy, scans online CPUs using a pre-read affinity bitmask
+ * to select the grid with the fewest runnable tasks, tie-breaking from prev_cpu.
  */
 s32 BPF_STRUCT_OPS(grid_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wake_flags) {
     u32 total = nr_cpus;
     if (total == 0 || total > 64)
         total = 64;
+
+    const cpumask_t *cpus_ptr = BPF_CORE_READ(p, cpus_ptr);
+    unsigned long cpus_mask = cpus_ptr ? BPF_CORE_READ(cpus_ptr, bits[0]) : ~0UL;
+
+    s32 idle_cpu = -1;
+    if (prev_cpu >= 0 && (u32)prev_cpu < total &&
+        (cpus_mask & (1UL << ((u32)prev_cpu & 63))) &&
+        scx_bpf_test_and_clear_cpu_idle(prev_cpu)) {
+        idle_cpu = prev_cpu;
+    } else {
+        idle_cpu = scx_bpf_pick_idle_cpu(p->cpus_ptr, 0);
+    }
+
+    if (idle_cpu >= 0 && (u32)idle_cpu < nr_cpus) {
+        struct task_metadata *task_metadata = get_task_metadata(p);
+        if (task_metadata && !task_metadata->on_queue) {
+            prepare_task_for_cpu(task_metadata, (u32)idle_cpu, true);
+            task_metadata->on_queue = false;
+            scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, task_metadata->timeslice_duration, 0);
+        }
+        return idle_cpu;
+    }
 
     s32 best_cpu = -1;
     u32 min_tasks = (u32)-1;
@@ -306,7 +342,7 @@ s32 BPF_STRUCT_OPS(grid_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
             break;
         u32 cand_cpu = ((u32)prev_cpu + i) % total;
 
-        if (!task_can_run_on_cpu(p, cand_cpu))
+        if (!(cpus_mask & (1UL << (cand_cpu & 63))))
             continue;
 
         struct cpu_state *state = get_cpu_state_of(cand_cpu);
@@ -372,50 +408,10 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
 
     dsq_id_t old_dsq = is_task_metadata_initialized(task_metadata) ? task_metadata->dsq_id : 0;
 
-    // If the task's metadata has not been scheduled yet, set to default
-    if (!is_task_metadata_initialized(task_metadata)) {
-		task_metadata->dsq_id = GRID_DSQ_COORD(DEFAULT_ROW, DEFAULT_COL);
-	}
-
-    /*
-     * Y-Axis: On wakeup, read the sleep_flag set by syscall tracepoint
-     * handlers to compute the target row index.
-     */
-    if (enq_flags & SCX_ENQ_WAKEUP) {
-        u32 flag = task_metadata->sleep_flag;
-        u32 new_row;
-
-        /* Bounds check for verifier */
-        if (flag < 8)
-            new_row = sleep_flag_to_row[flag];
-        else
-            new_row = DEFAULT_ROW;
-
-        u32 cur_col = GRID_DSQ_COL(task_metadata->dsq_id);
-        task_metadata->dsq_id = GRID_DSQ_COORD(new_row, cur_col);
-
-        /* Reset flag after consumption */
-        task_metadata->sleep_flag = SLEEP_FLAG_NONE;
-    }
-
-    /*
-     * Extract coordinate cleanly (0..63) to prevent previous CPU ID
-     * bits from nesting into the new DSQ ID across migrations.
-     */
-    u32 coord = GRID_DSQ_IDX(task_metadata->dsq_id);
-    dsq_id_t dsq = GRID_DSQ_ID(cpu, coord);
-    task_metadata->dsq_id = dsq;
+    dsq_id_t dsq = prepare_task_for_cpu(task_metadata, cpu, (enq_flags & SCX_ENQ_WAKEUP) != 0);
 
     struct cpu_state *state = get_cpu_state_of(cpu);
     if (!state) return;
-
-    // Determine the timeslice allocated to task (us -> ns)
-    u32 col = GRID_DSQ_COL(dsq);
-    if (col >= GRID_NR_COLS) col = DEFAULT_COL;
-    task_metadata->timeslice_duration = (u64)slices[col] * NS_PER_US;
-
-    // Update enqueue time
-    task_metadata->enqueue_time = bpf_ktime_get_ns();
 
     // Set flag that it is on the queue
     task_metadata->on_queue = true;
@@ -438,11 +434,12 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
     if (cpu != bpf_get_smp_processor_id()) {
         /*
          * Remote Wakeup Preemption:
-         * If a latency-critical task (wake_row < DEFAULT_ROW) wakes up on a remote CPU,
-         * send SCX_KICK_PREEMPT so the remote CPU preempts whatever is running immediately.
-         * Flag 0 only wakes an idle CPU; SCX_KICK_PREEMPT forces preemption on busy cores.
+         * Preempt the remote CPU only if it is actively executing a task from
+         * a strictly less-urgent row (wake_row < remote_curr_row). Equal-priority
+         * peers and idle CPUs receive a normal kick to avoid preemption thrashing.
          */
-        if ((enq_flags & SCX_ENQ_WAKEUP) && wake_row < DEFAULT_ROW) {
+        u32 remote_active = READ_ONCE(state->active_row_p1);
+        if ((enq_flags & SCX_ENQ_WAKEUP) && remote_active > 0 && wake_row < (remote_active - 1)) {
             scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
             report_event(EVENT_TASK_PREEMPT,
                 .pid = task_pid,
@@ -464,8 +461,9 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
 
     /*
      * Wakeup Preemption Trigger (Design §Task Lifecycle & Preemption Rules):
-     * If T_rem of running task > l_wake of this waking task, preempt.
-     * Evaluated against the locally executing task on this CPU.
+     * Preempt only if waking task has strictly higher latency urgency (wake_row < curr_row),
+     * running task has met the minimum execution floor (elapsed >= MIN_PREEMPT_EXEC_NS),
+     * and remaining slice exceeds waking latency target (T_rem > l_wake).
      */
     if ((enq_flags & SCX_ENQ_WAKEUP) && cpu == bpf_get_smp_processor_id()) {
         if (wake_row < GRID_NR_ROWS) {
@@ -478,18 +476,13 @@ void BPF_STRUCT_OPS(grid_enqueue, struct task_struct *p, u64 enq_flags) {
                 struct task_metadata *curr_meta = get_task_metadata(curr);
                 if (curr_meta && curr_meta->timeslice_start > 0) {
                     u32 curr_row = GRID_DSQ_ROW(curr_meta->dsq_id);
-                    /*
-                     * Preempt if waking task has higher latency priority (wake_row < curr_row),
-                     * or if waking task is latency-critical (wake_row < DEFAULT_ROW),
-                     * and the running task's remaining timeslice exceeds waking task's latency target (T_rem > l_wake).
-                     */
-                    if (wake_row < curr_row || wake_row < DEFAULT_ROW) {
+                    if (wake_row < curr_row) {
                         u64 now = bpf_ktime_get_ns();
                         u64 elapsed = (now > curr_meta->timeslice_start) ?
                                       (now - curr_meta->timeslice_start) : 0;
                         u64 t_rem = (curr_meta->timeslice_duration > elapsed) ?
                                     (curr_meta->timeslice_duration - elapsed) : 0;
-                        if (t_rem > l_wake) {
+                        if (elapsed >= MIN_PREEMPT_EXEC_NS && t_rem > l_wake) {
                             should_preempt = true;
 #ifdef RECORD_EVENT_TASK_PREEMPT
                             victim_pid = get_task_ns_pid(curr);
@@ -608,12 +601,27 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
         if (!remote)
             continue;
 
+        u32 remote_tasks = READ_ONCE(remote->total_tasks);
+        if (remote_tasks == 0)
+            continue;
+
+        /*
+         * Work conservation: steal if remote has >= WORK_STEAL_MIN_TASKS queued,
+         * or has 1 queued task while already actively executing another task.
+         */
+        if (remote_tasks < WORK_STEAL_MIN_TASKS && READ_ONCE(remote->active_row_p1) == 0)
+            continue;
+
         grid_summary_t remote_sum = READ_ONCE(remote->summary);
         if (!remote_sum)
             continue;
 
-        /* Find highest-priority non-empty row (Row 0, 1, ...) */
-        for (u32 r = 0; r < GRID_NR_ROWS; ++r) {
+        target_row = (u32)-1;
+        target_col = (u32)-1;
+
+        /* Find lowest-urgency non-empty row first (Row 7, 6, ..., 0) */
+        for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
+            u32 r = (GRID_NR_ROWS - 1) - ri;
             if (remote_sum & grid_row_masks[r]) {
                 target_row = r;
                 break;
@@ -622,13 +630,9 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
         if (target_row >= GRID_NR_ROWS)
             continue;
 
-        /* Find first non-empty column in target_row */
-        u32 start_col = remote->rows[target_row].next_col_sched;
-        if (start_col >= GRID_NR_COLS) start_col = 0;
-
+        /* Find rightmost (longest-slice) non-empty column in target_row without reading remote->rows */
         for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-            u32 c = (start_col + ci) % GRID_NR_COLS;
-            if (c >= GRID_NR_COLS) continue;
+            u32 c = (GRID_NR_COLS - 1) - ci;
             if (remote_sum & SUMMARY_ROW_COL(target_row, c)) {
                 target_col = c;
                 break;
@@ -670,8 +674,7 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
 
 /*
  * grid_dispatch: Select a task to run using the two-tier fairness engine.
- *   - Priority dispatch for latency-critical rows (Rows 0..DEFAULT_ROW-1)
- *   - Inter-row Deficit Round Robin across remaining rows
+ *   - Inter-row Deficit Round Robin across all rows (weighted by drr_quanta[])
  *   - Intra-row Standard Round Robin across columns
  *
  * If the local grid is empty, attempt work stealing from remote CPUs.
@@ -693,89 +696,57 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
 
     u32 target_row = (u32)-1;
     u32 target_col = (u32)-1;
-    bool is_drr = false;
 
     /*
-     * Priority Dispatch for Interactive / Latency-Critical Rows:
-     * Check high-priority rows (Rows 0..DEFAULT_ROW-1: futex, epoll, read)
-     * before running the DRR loop. If any latency-critical task is ready,
-     * dispatch it immediately to eliminate wakeup latency and avoid DRR queueing delay.
+     * Unified DRR dispatch across all rows (0..7), starting from next_row_sched.
+     * Latency-sensitive rows receive higher drr_quanta[] while lower rows remain
+     * starvation-free.
      */
-    if (state->summary & (grid_row_masks[0] | grid_row_masks[1] | grid_row_masks[2])) {
-        for (u32 prio_row = 0; prio_row < DEFAULT_ROW; ++prio_row) {
-            if (state->summary & grid_row_masks[prio_row]) {
-                u32 start_col = cpu_state_row_metadata(state, prio_row).next_col_sched;
-                if (start_col >= GRID_NR_COLS) start_col = 0;
+    u32 start_row = state->next_row_sched;
+    if (start_row >= GRID_NR_ROWS) start_row = 0;
 
-                for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-                    u32 c = (start_col + ci) % GRID_NR_COLS;
-                    if (c >= GRID_NR_COLS) continue;
-                    if (state->summary & SUMMARY_ROW_COL(prio_row, c)) {
-                        target_row = prio_row;
-                        target_col = c;
-                        break;
-                    }
-                }
-                if (target_row < GRID_NR_ROWS)
-                    break;
+    for (u32 iter = 0; iter < DRR_MAX_ITERATIONS; ++iter) {
+        for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
+            u32 row = (start_row + ri) % GRID_NR_ROWS;
+            if (row >= GRID_NR_ROWS) continue;
+
+            if (!(state->summary & grid_row_masks[row])) {
+                cpu_state_row_metadata(state, row).deficit = 0;
+                continue;
             }
-        }
-    }
 
-    /*
-     * DRR dispatch: if no interactive task was selected, iterate across rows.
-     * Each round starts scanning from next_row_sched for fairness.
-     */
-    if (target_row >= GRID_NR_ROWS) {
-        is_drr = true;
-        u32 start_row = state->next_row_sched;
-        if (start_row >= GRID_NR_ROWS) start_row = 0;
+            drr_apply_quantum(state, row, drr_quanta[row]);
 
-        for (u32 iter = 0; iter < DRR_MAX_ITERATIONS; ++iter) {
-            for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
-                u32 row = (start_row + ri) % GRID_NR_ROWS;
-                if (row >= GRID_NR_ROWS) continue;
+            u32 start_col = cpu_state_row_metadata(state, row).next_col_sched;
+            if (start_col >= GRID_NR_COLS) start_col = 0;
 
-                if (!(state->summary & grid_row_masks[row])) {
-                    cpu_state_row_metadata(state, row).deficit = 0;
+            for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
+                u32 col = (start_col + ci) % GRID_NR_COLS;
+                if (col >= GRID_NR_COLS) continue;
+                if (!(state->summary & SUMMARY_ROW_COL(row, col)))
                     continue;
-                }
 
-                drr_apply_quantum(state, row, drr_quanta[row]);
-
-                u32 start_col = cpu_state_row_metadata(state, row).next_col_sched;
-                if (start_col >= GRID_NR_COLS) start_col = 0;
-
-                for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-                    u32 col = (start_col + ci) % GRID_NR_COLS;
-                    if (col >= GRID_NR_COLS) continue;
-                    if (!(state->summary & SUMMARY_ROW_COL(row, col)))
-                        continue;
-
-                    u32 cost = slices[col];
-                    if (drr_can_schedule(state, row, cost)) {
-                        target_row = row;
-                        target_col = col;
-                        break;
-                    }
-                }
-
-                if (target_row < GRID_NR_ROWS)
+                u32 cost = slices[col];
+                if (drr_can_schedule(state, row, cost)) {
+                    target_row = row;
+                    target_col = col;
                     break;
+                }
             }
 
             if (target_row < GRID_NR_ROWS)
                 break;
         }
+
+        if (target_row < GRID_NR_ROWS)
+            break;
     }
 
     if (target_row < GRID_NR_ROWS && target_col < GRID_NR_COLS) {
         dsq_id_t dsq = GRID_DSQ_ID(cpu, GRID_DSQ_COORD(target_row, target_col));
         if (scx_bpf_dsq_move_to_local(dsq)) {
-            if (is_drr) {
-                drr_apply_cost(state, target_row, slices[target_col]);
-                state->next_row_sched = (target_row + 1) % GRID_NR_ROWS;
-            }
+            drr_apply_cost(state, target_row, slices[target_col]);
+            state->next_row_sched = (target_row + 1) % GRID_NR_ROWS;
             cpu_state_deq_task(state, dsq);
             cpu_state_row_metadata(state, target_row).next_col_sched = (target_col + 1) % GRID_NR_COLS;
 
@@ -820,6 +791,10 @@ void BPF_STRUCT_OPS(grid_running, struct task_struct *p) {
     task_metadata->on_queue = false;
     task_metadata_assign_to_local_cpu(task_metadata);
 
+    if (state) {
+        WRITE_ONCE(state->active_row_p1, GRID_DSQ_ROW(task_metadata->dsq_id) + 1);
+    }
+
 #ifdef RECORD_EVENT_TASK_RUNNING
     report_event(EVENT_TASK_RUNNING,
         .pid = get_task_ns_pid(p),
@@ -845,6 +820,11 @@ void BPF_STRUCT_OPS(grid_running, struct task_struct *p) {
  * by the syscall tracepoint classification.
  */
 void BPF_STRUCT_OPS(grid_stopping, struct task_struct *p, bool runnable) {
+    struct cpu_state *state = get_cpu_state();
+    if (state) {
+        WRITE_ONCE(state->active_row_p1, 0);
+    }
+
     struct task_metadata *task_metadata = get_task_metadata(p);
 	if (!task_metadata) {
         bpf_debug("Task without initialized metadata issued stopping callback");
@@ -858,10 +838,9 @@ void BPF_STRUCT_OPS(grid_stopping, struct task_struct *p, bool runnable) {
 
     dsq_id_t old_dsq = task_metadata->dsq_id;
     u32 old_col = GRID_DSQ_COL(old_dsq);
-	u32 old_row = GRID_DSQ_ROW(old_dsq);
+    u32 old_row = GRID_DSQ_ROW(old_dsq);
 
-	u32 new_col = old_col;
-	u32 new_row = old_row;
+    u32 new_col = old_col;
 
     /*
      * X-Axis Feedback: Measure actual execution time T and compare
@@ -878,9 +857,6 @@ void BPF_STRUCT_OPS(grid_stopping, struct task_struct *p, bool runnable) {
         if (T >= t_c) {
             /* Demotion: task consumed full quantum (CPU-bound) */
             new_col = INC_COL(old_col);
-            /* Latency penalty on full timeslice expiration: demote row */
-            if (runnable)
-                new_row = INC_ROW(old_row);
         } else if (!runnable && T < t_c / 2) {
             /* Promotion: task voluntarily yielded early (interactive/I/O-bound) */
             new_col = DEC_COL(old_col);
@@ -891,12 +867,11 @@ void BPF_STRUCT_OPS(grid_stopping, struct task_struct *p, bool runnable) {
     }
 
     /*
-     * If the task is going to sleep (!runnable), keep the row as-is;
-     * it will be re-classified on wakeup by the syscall tracepoint
-     * handler. If it's still runnable (preempted), keep the same row.
+     * Preserve Y-axis row orthogonally: whether sleeping or runnable,
+     * keep old_row intact (sleepers will re-classify on wakeup via tracepoint).
      */
     u32 cpu = bpf_get_smp_processor_id();
-    task_metadata->dsq_id = GRID_DSQ_ID(cpu, GRID_DSQ_COORD(new_row, new_col));
+    task_metadata->dsq_id = GRID_DSQ_ID(cpu, GRID_DSQ_COORD(old_row, new_col));
 
 #if defined(RECORD_EVENT_TASK_STOPPING) || defined(RECORD_EVENT_TASK_PREEMPT)
     u32 task_pid = get_task_ns_pid(p);

@@ -153,6 +153,8 @@ struct cpu_state {
 	u32 task_counters[GRID_SIZE];
 	// Next row for DRR
 	u32 next_row_sched;
+	// Currently executing row + 1 (0 = idle), written locally / read atomically remotely
+	u32 active_row_p1;
 };
 
 #define cpu_state_row_metadata(cpu_state, row) ((cpu_state)->rows[(row)])

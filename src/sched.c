@@ -104,6 +104,7 @@ struct us_cpu_state {
     struct us_row_metadata rows[GRID_NR_ROWS];
     uint32_t task_counters[GRID_SIZE];
     uint32_t next_row_sched;
+    uint32_t active_row_p1;
 };
 
 /* Event types — mirrors enum sched_event_type */
