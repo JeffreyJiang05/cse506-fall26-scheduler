@@ -13,14 +13,14 @@ NR_CPUS="$(nproc)"
 
 BATCH_WORKERS="$NR_CPUS"            # -b: background batch contention threads
 SLEEPY_WORKERS=0                    # -s: sleepy background threads
-COMPUTE_OPS=20000                   # -w: operations per CLWorker burst (long bursts)
-ITERATIONS=500                      # -i: signaling cycles per trial
-PERIOD_MS=10                        # -p: signaling period (ms)
+COMPUTE_OPS=15000                   # -w: operations per CLWorker burst (long bursts)
+ITERATIONS=300                      # -i: signaling cycles per trial
+PERIOD_MS=20                        # -p: signaling period (ms)
 START_CL=1                          # -c starting value (CL workers)
-END_CL=4                            # -c ending value
+END_CL=8                            # -c ending value
 STEP_CL=1                           # step increase for -c
 TRIALS=3                            # repetitions per -c value to average
-COOL_DOWN_SEC=10                    # minimum cool-down between successive runs
+COOL_DOWN_SEC=20                    # minimum cool-down between successive runs
 
 OUTPUT_DIR="$REPO_ROOT/benchmarks/data/low_lat_long"
 EEVDF_OUT="$OUTPUT_DIR/EEVDF.out"

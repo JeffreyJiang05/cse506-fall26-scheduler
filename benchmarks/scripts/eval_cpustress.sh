@@ -9,12 +9,12 @@ sudo -v
 
 # =================== CONFIGURATION =================== #
 START_THREADS_PER_CORE=1  # -t starting value
-END_THREADS_PER_CORE=4    # -t ending value
+END_THREADS_PER_CORE=8    # -t ending value
 STEP_THREADS_PER_CORE=1   # step increase for threads per core
-CPUSTRESS_ITERS=10000     # -i: outer compute iterations per thread
-WORKING_SET_KB=64         # -s: working set size per thread (KiB)
+CPUSTRESS_ITERS=12500     # -i: outer compute iterations per thread
+WORKING_SET_KB=1024       # -s: working set size per thread (KiB)
 REPEAT_ITERS=3            # trials per threads-per-core value to average
-COOL_DOWN_SEC=10          # minimum cool-down between successive runs
+COOL_DOWN_SEC=30          # minimum cool-down between successive runs
 
 OUTPUT_DIR="$REPO_ROOT/benchmarks/data/cpustress"
 EEVDF_OUT="$OUTPUT_DIR/EEVDF.out"

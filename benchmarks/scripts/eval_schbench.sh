@@ -15,10 +15,10 @@ START_WORKERS=1        # -t starting value (workers per message thread)
 END_WORKERS=4          # -t ending value
 STEP_WORKERS=1         # step increase for -t (default: 1)
 CACHE_FOOTPRINT=256    # -F: cache footprint in KB
-OPERATIONS=25          # -n: think-time operations
+OPERATIONS=12          # -n: think-time operations
 RUNTIME=30             # -r: runtime in seconds
 WARMUP=5               # -w: warmup time in seconds
-COOL_DOWN_SEC=15       # minimum cool-down between successive runs
+COOL_DOWN_SEC=30       # minimum cool-down between successive runs
 
 OUTPUT_DIR="$REPO_ROOT/benchmarks/data/schbench"
 EEVDF_OUT="$OUTPUT_DIR/EEVDF.out"
