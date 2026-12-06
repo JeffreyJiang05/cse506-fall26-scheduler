@@ -8,21 +8,22 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
 # =================== CUSTOMIZABLE PARAMETERS =================== #
-# CPU affinity pinning (e.g. "0" forces direct contention on CPU 0; "" = unpinned)
-PIN_CPU="0"
+# CPU affinity pinning (avoid CPU 0 boot/IRQ housekeeping; "" = unpinned)
+PIN_CPU="3"
 
 # fibo options (-s: silent CPU-intensive, -b: Binet's formula, <N>: sequence length)
-FIBO_FLAGS=(-s -b 10000000)
+# Sized for ~30s runtime so fibo runs before, during, and after sysbench contention
+FIBO_FLAGS=(-s -b 20000000)
 
 # Delay (seconds) after fibo starts before launching sysbench fileio
 SYSBENCH_DELAY_SEC=7
 
-# sysbench fileio options
+# sysbench fileio options (buffered page-cache I/O with 4 threads to generate real CPU contention)
 SYSBENCH_WORKDIR="/tmp/scx_grid_starvation_io"
 SYSBENCH_PREPARE_FLAGS=(--file-num=4 --file-total-size=256M)
-SYSBENCH_RUN_FLAGS=(--threads=1 --file-num=4 --file-total-size=256M --file-test-mode=rndrw --file-extra-flags=direct --time=10)
+SYSBENCH_RUN_FLAGS=(--threads=4 --file-num=4 --file-total-size=256M --file-test-mode=rndrw --time=10)
 
-# Sampling period (every 0.1 seconds) and cool-down between scheduler runs
+# Sampling period (seconds) and cool-down between scheduler runs
 SAMPLE_INTERVAL=0.1
 COOL_DOWN_SEC=10
 
@@ -45,103 +46,211 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Sums /proc/<pid>/task/*/schedstat (and any descendant processes) -> "<exec_ms> <wait_ms> <slices>"
-sample_pid_schedstat() {
-    local root_pid="$1"
-    if [[ -z "$root_pid" || ! -d "/proc/$root_pid/task" ]]; then
-        printf '0.000 0.000 0\n'
-        return
-    fi
-
-    local -a pids=("$root_pid")
-    local idx=0 p tid_children children_line child
-    while (( idx < ${#pids[@]} )); do
-        p="${pids[$idx]}"
-        idx=$((idx + 1))
-        for tid_children in /proc/"$p"/task/*/children; do
-            children_line=""
-            IFS= read -r children_line <"$tid_children" 2>/dev/null || true
-            [[ -n "$children_line" ]] || continue
-            for child in $children_line; do
-                if [[ -d "/proc/$child/task" ]]; then
-                    pids+=("$child")
-                fi
-            done
-        done
-    done
-
-    local -a stat_files=()
-    local sf
-    for p in "${pids[@]}"; do
-        for sf in /proc/"$p"/task/*/schedstat; do
-            if [[ -r "$sf" ]]; then
-                stat_files+=("$sf")
-            fi
-        done
-    done
-
-    if (( ${#stat_files[@]} == 0 )); then
-        printf '0.000 0.000 0\n'
-        return
-    fi
-
-    awk '{ exec += $1; wait_ns += $2; slices += $3 }
-         END { printf "%.3f %.3f %d\n", exec / 1e6, wait_ns / 1e6, slices }' \
-         "${stat_files[@]}" 2>/dev/null || printf '0.000 0.000 0\n'
-}
-
 run_starvation_trial() {
     local sched_name="$1"
     local fibo_tmp="$2"
     local sys_tmp="$3"
 
-    local taskset_prefix=()
-    if [[ -n "$PIN_CPU" ]]; then
-        taskset_prefix=(taskset -c "$PIN_CPU")
+    local nr_cpus sampler_prefix=()
+    nr_cpus="$(nproc)"
+    if (( nr_cpus > 1 )); then
+        local sampler_cpu="0"
+        if [[ "$PIN_CPU" == "0" ]]; then
+            sampler_cpu="1"
+        fi
+        sampler_prefix=(taskset -c "$sampler_cpu")
     fi
 
-    echo "[*] [$sched_name] Launching fibo (${FIBO_FLAGS[*]})..."
-    "${taskset_prefix[@]}" "$REPO_ROOT/benchmarks/fibo/fibo" "${FIBO_FLAGS[@]}" >/dev/null 2>&1 &
-    FIBO_PID=$!
+    ${sampler_prefix[@]+"${sampler_prefix[@]}"} python3 - \
+        "$sched_name" \
+        "$PIN_CPU" \
+        "$SYSBENCH_DELAY_SEC" \
+        "$SAMPLE_INTERVAL" \
+        "$REPO_ROOT/benchmarks/fibo/fibo" \
+        "$REPO_ROOT/benchmarks/sysbench/src/sysbench" \
+        "$SYSBENCH_WORKDIR" \
+        "$fibo_tmp" \
+        "$sys_tmp" \
+        --fibo "${FIBO_FLAGS[@]}" \
+        --sysbench "${SYSBENCH_RUN_FLAGS[@]}" << 'PYEOF'
+import os
+import signal
+import subprocess
+import sys
+import time
 
-    local start_ns now_ns elapsed_s sys_started=0
-    start_ns="$(date +%s%N)"
+(
+    sched_name,
+    pin_cpu,
+    delay_str,
+    interval_str,
+    fibo_bin,
+    sysbench_bin,
+    sysbench_workdir,
+    fibo_out_path,
+    sys_out_path,
+) = sys.argv[1:10]
 
-    while true; do
-        now_ns="$(date +%s%N)"
-        elapsed_s="$(awk "BEGIN { printf \"%.1f\", ($now_ns - $start_ns) / 1e9 }")"
+rest = sys.argv[10:]
+fibo_idx = rest.index("--fibo")
+sys_idx = rest.index("--sysbench")
+fibo_flags = rest[fibo_idx + 1 : sys_idx]
+sys_flags = rest[sys_idx + 1 :]
 
-        if [[ $sys_started -eq 0 ]] && awk "BEGIN { exit !($elapsed_s >= $SYSBENCH_DELAY_SEC) }"; then
-            echo "[*] [$sched_name] Launching sysbench fileio at t=${elapsed_s}s..."
-            (cd "$SYSBENCH_WORKDIR" && exec "${taskset_prefix[@]}" "$REPO_ROOT/benchmarks/sysbench/src/sysbench" fileio "${SYSBENCH_RUN_FLAGS[@]}" run >/dev/null 2>&1) &
-            SYSBENCH_PID=$!
-            sys_started=1
-        fi
+delay_ns = int(round(float(delay_str) * 1_000_000_000))
+interval_ns = int(round(float(interval_str) * 1_000_000_000))
 
-        local fibo_alive=0 sys_alive=0
-        if [[ -n "$FIBO_PID" ]] && kill -0 "$FIBO_PID" 2>/dev/null; then
-            fibo_alive=1
-            read -r f_exec f_wait f_slices <<< "$(sample_pid_schedstat "$FIBO_PID")"
-            printf '%s,%s,%s,%s,%s\n' "$sched_name" "$elapsed_s" "$f_exec" "$f_wait" "$f_slices" >> "$fibo_tmp"
-        fi
+taskset_prefix = ["taskset", "-c", pin_cpu] if pin_cpu else []
+fibo_cmd = taskset_prefix + [fibo_bin] + fibo_flags
+sys_cmd = taskset_prefix + [sysbench_bin, "fileio"] + sys_flags + ["run"]
 
-        if [[ -n "$SYSBENCH_PID" ]] && kill -0 "$SYSBENCH_PID" 2>/dev/null; then
-            sys_alive=1
-            read -r s_exec s_wait s_slices <<< "$(sample_pid_schedstat "$SYSBENCH_PID")"
-            printf '%s,%s,%s,%s,%s\n' "$sched_name" "$elapsed_s" "$s_exec" "$s_wait" "$s_slices" >> "$sys_tmp"
-        fi
 
-        if [[ $fibo_alive -eq 0 && ($sys_started -eq 1 && $sys_alive -eq 0) ]]; then
-            break
-        fi
+def sample_pid_schedstat(root_pid):
+    """Sum /proc/<pid>/task/*/schedstat across root_pid and its descendants."""
+    pids = [root_pid]
+    seen = {root_pid}
+    idx = 0
+    while idx < len(pids):
+        p = pids[idx]
+        idx += 1
+        task_dir = f"/proc/{p}/task"
+        try:
+            tids = os.listdir(task_dir)
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                with open(f"{task_dir}/{tid}/children", "r", encoding="utf-8") as cf:
+                    for tok in cf.read().split():
+                        cpid = int(tok)
+                        if cpid not in seen:
+                            seen.add(cpid)
+                            pids.append(cpid)
+            except (OSError, ValueError):
+                continue
 
-        sleep "$SAMPLE_INTERVAL"
-    done
+    exec_ns = 0
+    wait_ns = 0
+    slices = 0
+    found = False
+    for p in pids:
+        task_dir = f"/proc/{p}/task"
+        try:
+            tids = os.listdir(task_dir)
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                with open(f"{task_dir}/{tid}/schedstat", "r", encoding="utf-8") as sf:
+                    parts = sf.read().split()
+                    if len(parts) >= 3:
+                        exec_ns += int(parts[0])
+                        wait_ns += int(parts[1])
+                        slices += int(parts[2])
+                        found = True
+            except (OSError, ValueError):
+                continue
 
-    wait "$FIBO_PID" 2>/dev/null || true
-    [[ -n "$SYSBENCH_PID" ]] && wait "$SYSBENCH_PID" 2>/dev/null || true
-    FIBO_PID=""
-    SYSBENCH_PID=""
+    if not found:
+        return None
+    return exec_ns / 1e6, wait_ns / 1e6, slices
+
+
+fibo_proc = None
+sys_proc = None
+
+
+def terminate_children():
+    for proc in (fibo_proc, sys_proc):
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+    for proc in (fibo_proc, sys_proc):
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+
+def on_signal(signum, _frame):
+    terminate_children()
+    sys.exit(128 + signum)
+
+
+signal.signal(signal.SIGINT, on_signal)
+signal.signal(signal.SIGTERM, on_signal)
+
+try:
+    with open(fibo_out_path, "a", encoding="utf-8") as f_log, \
+         open(sys_out_path, "a", encoding="utf-8") as s_log:
+
+        print(f"[*] [{sched_name}] Launching fibo ({' '.join(fibo_flags)})...", flush=True)
+        fibo_proc = subprocess.Popen(
+            fibo_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        start_ns = time.monotonic_ns()
+        next_tick_ns = start_ns
+        sys_started = False
+
+        while True:
+            now_ns = time.monotonic_ns()
+            if not sys_started and (now_ns - start_ns) >= delay_ns:
+                elapsed_launch = (now_ns - start_ns) / 1e9
+                print(
+                    f"[*] [{sched_name}] Launching sysbench fileio at t={elapsed_launch:.3f}s...",
+                    flush=True,
+                )
+                sys_proc = subprocess.Popen(
+                    sys_cmd,
+                    cwd=sysbench_workdir,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                sys_started = True
+
+            f_alive = fibo_proc.poll() is None
+            if f_alive:
+                stats = sample_pid_schedstat(fibo_proc.pid)
+                sample_ns = time.monotonic_ns()
+                if stats is not None:
+                    f_exec, f_wait, f_slices = stats
+                    f_log.write(
+                        f"{sched_name},{(sample_ns - start_ns) / 1e9:.3f},"
+                        f"{f_exec:.3f},{f_wait:.3f},{f_slices}\n"
+                    )
+
+            s_alive = sys_proc is not None and sys_proc.poll() is None
+            if s_alive:
+                stats = sample_pid_schedstat(sys_proc.pid)
+                sample_ns = time.monotonic_ns()
+                if stats is not None:
+                    s_exec, s_wait, s_slices = stats
+                    s_log.write(
+                        f"{sched_name},{(sample_ns - start_ns) / 1e9:.3f},"
+                        f"{s_exec:.3f},{s_wait:.3f},{s_slices}\n"
+                    )
+
+            if not f_alive and sys_started and not s_alive:
+                break
+
+            next_tick_ns += interval_ns
+            sleep_s = (next_tick_ns - time.monotonic_ns()) / 1e9
+            if sleep_s > 0:
+                time.sleep(sleep_s)
+
+    if fibo_proc is not None:
+        fibo_proc.wait()
+    if sys_proc is not None:
+        sys_proc.wait()
+finally:
+    terminate_children()
+PYEOF
 }
 
 sudo -v

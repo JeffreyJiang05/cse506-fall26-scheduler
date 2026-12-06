@@ -1,0 +1,188 @@
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix}
+
+% to be able to draw some self-contained figs
+\usepackage{tikz}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage[labelfont=bf]{caption}
+\usepackage{pgfplots}
+
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{groupplots}
+
+% inlined bib file
+\usepackage{filecontents}
+
+%-------------------------------------------------------------------------------
+\begin{filecontents}{\jobname.bib}
+%-------------------------------------------------------------------------------
+@inproceedings {ULEvsCFS,
+  author = {Justinien Bouron and Sebastien Chevalley and Baptiste Lepers and Willy Zwaenepoel and Redha Gouicem and Julia Lawall and Gilles Muller and Julien Sopena},
+  title = {The Battle of the Schedulers: {FreeBSD} {ULE} vs. Linux {CFS}},
+  booktitle = {2018 USENIX Annual Technical Conference (USENIX ATC 18)},
+  year = {2018},
+  isbn = {978-1-931971-44-7},
+  address = {Boston, MA},
+  pages = {85--96},
+  url = {https://www.usenix.org/conference/atc18/presentation/bouron},
+  publisher = {USENIX Association},
+  month = jul
+}
+
+@inproceedings{mlfq,
+  author = {Corbat{\'o}, Fernando J. and Merwin-Daggett, Marjorie and Daley, Robert C.},
+  title = {An experimental time-sharing system},
+  year = {1962},
+  isbn = {9781450378758},
+  publisher = {Association for Computing Machinery},
+  address = {New York, NY, USA},
+  url = {https://doi.org/10.1145/1460833.1460871},
+  doi = {10.1145/1460833.1460871},
+  abstract = {It is the purpose of this paper to discuss briefly the need for time-sharing, some of the implementation problems, an experimental timesharing system which has been developed for the contemporary IBM 7090, and finally a scheduling algorithm of one of us (FJC) that illustrates some of the techniques which may be employed to enhance and be analyzed for the performance limits of such a time-sharing system.},
+  booktitle = {Proceedings of the May 1-3, 1962, Spring Joint Computer Conference},
+  pages = {335–344},
+  numpages = {10},
+  location = {San Francisco, California},
+  series = {AIEE-IRE '62 (Spring)}
+}
+
+@inproceedings{DRR,
+  author = {Shreedhar, M. and Varghese, George},
+  title = {Efficient fair queueing using deficit round robin},
+  year = {1995},
+  isbn = {0897917111},
+  publisher = {Association for Computing Machinery},
+  address = {New York, NY, USA},
+  url = {https://doi.org/10.1145/217382.217453},
+  doi = {10.1145/217382.217453},
+  abstract = {Fair queuing is a technique that allows each flow passing through a network device to have a fair share of network resources. Previous schemes for fair queuing that achieved nearly perfect fairness were expensive to implement: specifically, the work required to process a packet in these schemes was O(log(n)), where n is the number of active flows. This is expensive at high speeds. On the other hand, cheaper approximations of fair queuing that have been reported in the literature exhibit unfair behavior. In this paper, we describe a new approximation of fair queuing, that we call Deficit Round Robin. Our scheme achieves nearly perfect fairness in terms of throughput, requires only O(1) work to process a packet, and is simple enough to implement in hardware. Deficit Round Robin is also applicable to other scheduling problems where servicing cannot be broken up into smaller units, and to distributed queues.},
+  booktitle = {Proceedings of the Conference on Applications, Technologies, Architectures, and Protocols for Computer Communication},
+  pages = {231–242},
+  numpages = {12},
+  location = {Cambridge, Massachusetts, USA},
+  series = {SIGCOMM '95}
+}
+
+@misc{sysbench,
+  author = {Alexey Kopytov},
+  title = {sysbench: Scriptable database and system performance benchmark},
+  howpublished = {\url{https://github.com/akopytov/sysbench}},
+  note = {GitHub repository}
+}
+\end{filecontents}
+
+\usetikzlibrary{matrix, positioning, calc, arrows.meta}
+
+%-------------------------------------------------------------------------------
+\begin{document}
+%-------------------------------------------------------------------------------
+
+%don't want date printed
+\date{}
+
+% make title bold and 14 pt font (Latex default is non-bold, 16 pt)
+\title{\Large \bf eBPF Scheduler Proposal: A Multi-dimensional Multilevel Feedback Queue Scheduler}
+
+%for single author (just remove % characters)
+\author{
+{\rm Jeffrey Jiang}\\
+Stony Brook University
+} % end author
+
+\maketitle
+
+%-------------------------------------------------------------------------------
+\section{Introduction}
+% Problem, motivation, and contributions.
+%-------------------------------------------------------------------------------
+
+
+%-------------------------------------------------------------------------------
+\section{Background}
+% Relevant scheduling concepts and prior approaches.
+%-------------------------------------------------------------------------------
+
+
+%-------------------------------------------------------------------------------
+\section{Design and Implementation}
+% Policy, key decisions, and technical details.
+%-------------------------------------------------------------------------------
+
+%-------------------------------------------------------------------------------
+\section{Evaluation and Discussion}
+% Evaluation
+%   Setup, workloads, baselines, metrics, and quantitative results.
+% Discussion
+%   Explain results, trade-offs, and limitations.
+%-------------------------------------------------------------------------------
+
+\subsection{Grid Queues}
+% RQ: Does the grid scheduler adapt to the runtime behavior of a process?
+% Experiment: explorer
+
+\begin{figure}[t]
+  \centering
+  \input{figures/explorer.tikz}
+  \caption{Observed 58-step trajectory of the \texttt{explorer} task across the $8 \times 8$ grid.}
+  \label{fig:explorer}
+\end{figure}
+
+\subsection{Load Balancing}
+% RQ: Does the load balancing work? Work-stealing?
+% Experiment: balancing
+
+\begin{figure}[t]
+    \centering
+    \input{figures/load_balance.tikz}
+    \caption{Load Balancing}
+    \label{fig:load_balance}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \input{figures/stealing.tikz}
+    \caption{Work Stealing}
+    \label{fig:stealing}
+\end{figure}
+
+\subsection{Fairness}
+% RQ: Is the grid scheduler fair? Does it prevent starvation?
+% Experiment: starvation
+
+\subsection{General Performance}
+% RQ: How does grid scheduler compare to EEVDF for performance
+% Experiment: cpustress & schbench
+
+\begin{figure}[t]
+    \centering
+    \input{figures/cpustress.tikz}
+    \caption{\texttt{cpustress}}
+    \label{fig:cpustress}
+\end{figure}
+
+\subsection{Latency-insensitive and Short-running Tasks}
+% RQ: Does the grid scheduler handle latency tolerable, short tasks
+% better than EEVDF?
+% Experiment: high_lat_short
+
+\subsection{Latency-sensitive and Long-running Tasks}
+% RQ: Does the grid scheduler handle low-latency, computationally intensive tasks
+% better than EEVDF?
+% Experiment: low_lat_long & timeslice_tail
+
+%-------------------------------------------------------------------------------
+\section{Conclusion}
+% Policy, key decisions, and technical details.
+%-------------------------------------------------------------------------------
+
+%-------------------------------------------------------------------------------
+\bibliographystyle{plain}
+\bibliography{\jobname}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\end{document}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%%  LocalWords:  endnotes includegraphics fread ptr nobj noindent
+%%  LocalWords:  pdflatex acks

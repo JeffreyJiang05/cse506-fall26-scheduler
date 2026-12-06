@@ -1,0 +1,188 @@
+{%
+\pgfplotstableread[col sep=comma]{
+step,row,col
+1,3,2
+2,0,1
+3,0,2
+4,0,3
+5,0,2
+6,0,1
+7,0,0
+8,1,0
+9,2,0
+10,3,0
+11,3,1
+12,3,2
+13,3,3
+14,3,2
+15,3,3
+16,3,4
+17,3,3
+18,3,4
+19,3,3
+20,3,4
+21,3,3
+22,5,2
+23,5,1
+24,5,0
+25,5,1
+26,5,2
+27,3,3
+28,3,4
+29,3,5
+30,3,6
+31,3,7
+32,0,6
+33,0,7
+34,0,6
+35,0,7
+36,0,6
+37,0,7
+38,1,6
+39,1,7
+40,1,6
+41,1,7
+42,1,6
+43,1,7
+44,2,6
+45,2,7
+46,2,6
+47,2,7
+48,2,6
+49,0,5
+50,0,6
+51,0,7
+52,0,6
+53,0,5
+54,0,4
+55,0,3
+56,0,2
+57,0,1
+58,0,0
+}{\explorertable}%
+\begin{tikzpicture}
+    \colorlet{p1col}{blue!75!black}
+    \colorlet{p2col}{teal!85!black}
+    \colorlet{p3col}{orange!88!black}
+    \colorlet{p4col}{violet!80!black}
+    \colorlet{p5col}{red!78!black}
+
+    \begin{groupplot}[
+        group style={
+            group size=1 by 2,
+            vertical sep=0.45cm,
+            xticklabels at=edge bottom
+        },
+        scale only axis=true,
+        width=6.25cm,
+        height=1.78cm,
+        xmin=1, xmax=58,
+        ymin=-0.45, ymax=7.45,
+        xtick={1, 10, 20, 26, 31, 40, 48, 58},
+        ytick={0, 1, 2, 3, 4, 5, 6, 7},
+        ymajorgrids=true,
+        grid style={draw=black!12, thin},
+        axis line style={draw=black!55, semithick},
+        tick style={draw=black!55, thin},
+        tick label style={font=\tiny\ttfamily},
+        xticklabel style={font=\tiny\sffamily},
+        ylabel style={font=\scriptsize\sffamily\bfseries, yshift=-4pt},
+        xlabel style={font=\scriptsize\sffamily\bfseries, yshift=2pt},
+        clip=false,
+        axis on top=false
+    ]
+    % =========================================================================
+    % Top Panel: Latency Target Row (R0 at top -> y dir=reverse)
+    % =========================================================================
+    \nextgroupplot[
+        y dir=reverse,
+        ylabel={Row (Latency)},
+        yticklabels={R0, R1, R2, R3, R4, R5, R6, R7},
+        before end axis/.code={
+            % Right-side physical latency labels
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 0) {0.25ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 1) {0.5ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 2) {1ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 3) {2ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 4) {4ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 5) {8ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 6) {16ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 7) {32ms};
+            % Top phase headers
+            \node[above=2pt, font=\tiny\sffamily\bfseries, text=p1col, align=center, inner sep=0.5pt]
+                at (axis cs:5.5, -0.45) {Init/Sys\\[-2pt](1--10)};
+            \node[above=2pt, font=\tiny\sffamily\bfseries, text=p2col, align=center, inner sep=0.5pt]
+                at (axis cs:18, -0.45) {Dwell/Sleep\\[-2pt](10--26)};
+            \node[above=2pt, font=\tiny\sffamily\bfseries, text=p3col, align=center, inner sep=0.5pt]
+                at (axis cs:28.5, -0.45) {Ramp\\[-2pt](26--31)};
+            \node[above=2pt, font=\tiny\sffamily\bfseries, text=p4col, align=center, inner sep=0.5pt]
+                at (axis cs:39.5, -0.45) {Orthogonal\\[-2pt](31--48)};
+            \node[above=2pt, font=\tiny\sffamily\bfseries, text=p5col, align=center, inner sep=0.5pt]
+                at (axis cs:53, -0.45) {Recovery\\[-2pt](48--58)};
+        }
+    ]
+        % Phase background bands & dividers
+        \fill[p1col!7] (axis cs:1, -0.45) rectangle (axis cs:10, 7.45);
+        \fill[p2col!7] (axis cs:10, -0.45) rectangle (axis cs:26, 7.45);
+        \fill[p3col!7] (axis cs:26, -0.45) rectangle (axis cs:31, 7.45);
+        \fill[p4col!7] (axis cs:31, -0.45) rectangle (axis cs:48, 7.45);
+        \fill[p5col!7] (axis cs:48, -0.45) rectangle (axis cs:58, 7.45);
+        \pgfplotsinvokeforeach{10, 26, 31, 48}{
+            \draw[black!35, densely dashed, thin] (axis cs:#1, -0.45) -- (axis cs:#1, 7.45);
+        }
+
+        % Phase-colored data segments from \explorertable
+        \addplot[p1col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=1:10]
+            table[x=step, y=row] {\explorertable};
+        \addplot[p2col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=10:26]
+            table[x=step, y=row] {\explorertable};
+        \addplot[p3col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=26:31]
+            table[x=step, y=row] {\explorertable};
+        \addplot[p4col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=31:48]
+            table[x=step, y=row] {\explorertable};
+        \addplot[p5col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=48:58]
+            table[x=step, y=row] {\explorertable};
+
+    % =========================================================================
+    % Bottom Panel: Time-Slice Column (C0 at bottom -> C7 at top)
+    % =========================================================================
+    \nextgroupplot[
+        xlabel={Execution Step},
+        ylabel={Column (Slice)},
+        yticklabels={C0, C1, C2, C3, C4, C5, C6, C7},
+        before end axis/.code={
+            % Right-side physical slice labels
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 0) {0.5ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 1) {1ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 2) {2ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 3) {4ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 4) {8ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 5) {16ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 6) {32ms};
+            \node[right=2pt, font=\tiny\ttfamily, text=black!60, inner sep=0pt, anchor=west] at (axis cs:58, 7) {64ms};
+        }
+    ]
+        % Phase background bands & dividers
+        \fill[p1col!7] (axis cs:1, -0.45) rectangle (axis cs:10, 7.45);
+        \fill[p2col!7] (axis cs:10, -0.45) rectangle (axis cs:26, 7.45);
+        \fill[p3col!7] (axis cs:26, -0.45) rectangle (axis cs:31, 7.45);
+        \fill[p4col!7] (axis cs:31, -0.45) rectangle (axis cs:48, 7.45);
+        \fill[p5col!7] (axis cs:48, -0.45) rectangle (axis cs:58, 7.45);
+        \pgfplotsinvokeforeach{10, 26, 31, 48}{
+            \draw[black!35, densely dashed, thin] (axis cs:#1, -0.45) -- (axis cs:#1, 7.45);
+        }
+
+        % Phase-colored data segments from \explorertable
+        \addplot[p1col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=1:10]
+            table[x=step, y=col] {\explorertable};
+        \addplot[p2col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=10:26]
+            table[x=step, y=col] {\explorertable};
+        \addplot[p3col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=26:31]
+            table[x=step, y=col] {\explorertable};
+        \addplot[p4col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=31:48]
+            table[x=step, y=col] {\explorertable};
+        \addplot[p5col, line width=0.9pt, mark=*, mark size=1.05pt, restrict x to domain=48:58]
+            table[x=step, y=col] {\explorertable};
+    \end{groupplot}
+\end{tikzpicture}%
+}
