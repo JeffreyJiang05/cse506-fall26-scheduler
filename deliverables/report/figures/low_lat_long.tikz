@@ -1,0 +1,165 @@
+{%
+\pgfplotstableread[col sep=comma]{
+cl,p95,p99,max,mops
+1,8.07,592.73,2182.37,3285.78
+2,607.17,962.68,1611.88,3289.89
+3,484.86,1825.74,2611.87,3286.73
+4,810.93,1293.60,3084.65,3290.04
+5,859.37,1271.52,2414.39,3290.44
+6,802.07,1122.57,1779.79,3290.82
+7,910.60,1940.36,2594.48,3291.83
+8,898.03,2227.66,2913.77,3290.41
+}{\llleevdf}%
+\pgfplotstableread[col sep=comma]{
+cl,p95,p99,max,mops
+1,10.15,19.90,49.73,3156.19
+2,13.09,42.68,6701.42,3208.83
+3,51.74,55.57,30364.61,3234.83
+4,54.37,65.05,134.33,3256.41
+5,56.33,79.46,21777.75,3277.57
+6,59.70,100.02,43344.03,3284.00
+7,60.74,729.22,43372.88,3290.82
+8,65.36,108.53,570.65,3290.59
+}{\lllgrid}%
+\begin{tikzpicture}
+    \colorlet{eevdfcol}{blue!75!black}
+    \colorlet{gridcol}{red!78!black}
+
+    \begin{groupplot}[
+        group style={
+            group size=3 by 1,
+            horizontal sep=1.35cm,
+        },
+        scale only axis=true,
+        width=3.85cm,
+        height=3.45cm,
+        xmin=0.5, xmax=8.5,
+        xtick={1, 2, 3, 4, 5, 6, 7, 8},
+        xlabel={CL Worker Threads},
+        xlabel style={font=\scriptsize\sffamily\bfseries, yshift=2pt},
+        ylabel style={font=\scriptsize\sffamily\bfseries, yshift=-3pt},
+        title style={font=\footnotesize\sffamily\bfseries, yshift=-3pt},
+        tick label style={font=\tiny\sffamily},
+        grid=major,
+        grid style={draw=black!12, thin},
+        axis line style={draw=black!65, semithick},
+        tick style={draw=black!65, thin},
+        legend style={
+            font=\tiny\sffamily,
+            draw=black!40,
+            fill=white,
+            fill opacity=0.92,
+            text opacity=1,
+            inner sep=1.8pt,
+            cells={anchor=west}
+        }
+    ]
+        \nextgroupplot[
+            title={(a) Batch Throughput},
+            ylabel={Throughput (MOps/s)},
+            ymin=3120, ymax=3320,
+            ytick={3120, 3160, 3200, 3240, 3280, 3320},
+            scaled y ticks=false,
+            yticklabel style={/pgf/number format/fixed},
+            legend pos=south east,
+        ]
+            \addplot[
+                eevdfcol,
+                solid,
+                line width=1.05pt,
+                mark=square*,
+                mark size=1.45pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=cl, y=mops] {\llleevdf};
+            \addlegendentry{EEVDF}
+
+            \addplot[
+                gridcol,
+                solid,
+                line width=1.05pt,
+                mark=*,
+                mark size=1.55pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=cl, y=mops] {\lllgrid};
+            \addlegendentry{Grid (\texttt{scx\_grid})}
+
+        \nextgroupplot[
+            title={(b) p95 \& p99 Wakeup Latency},
+            ylabel={Wakeup Latency ($\mu$s)},
+            ymode=log,
+            ymin=5, ymax=50000,
+            ytick={10, 100, 1000, 10000},
+            legend pos=north east,
+            legend columns=2,
+            legend style={column sep=3pt, row sep=-1pt},
+        ]
+            \addplot[
+                eevdfcol,
+                densely dashed,
+                line width=1.0pt,
+                mark=square*,
+                mark size=1.35pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=cl, y=p95] {\llleevdf};
+            \addlegendentry{EEVDF p95}
+
+            \addplot[
+                gridcol,
+                densely dashed,
+                line width=1.0pt,
+                mark=square*,
+                mark size=1.35pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=cl, y=p95] {\lllgrid};
+            \addlegendentry{Grid p95}
+
+            \addplot[
+                eevdfcol,
+                solid,
+                line width=1.0pt,
+                mark=*,
+                mark size=1.45pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=cl, y=p99] {\llleevdf};
+            \addlegendentry{EEVDF p99}
+
+            \addplot[
+                gridcol,
+                solid,
+                line width=1.0pt,
+                mark=*,
+                mark size=1.45pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=cl, y=p99] {\lllgrid};
+            \addlegendentry{Grid p99}
+
+        \nextgroupplot[
+            title={(c) Max Wakeup Latency},
+            ylabel={Max Latency ($\mu$s)},
+            ymode=log,
+            ymin=20, ymax=500000,
+            ytick={100, 1000, 10000, 100000},
+            legend pos=north west,
+        ]
+            \addplot[
+                eevdfcol,
+                solid,
+                line width=1.05pt,
+                mark=square*,
+                mark size=1.45pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=cl, y=max] {\llleevdf};
+            \addlegendentry{EEVDF}
+
+            \addplot[
+                gridcol,
+                solid,
+                line width=1.05pt,
+                mark=*,
+                mark size=1.55pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=cl, y=max] {\lllgrid};
+            \addlegendentry{Grid (\texttt{scx\_grid})}
+    \end{groupplot}
+\end{tikzpicture}%
+}

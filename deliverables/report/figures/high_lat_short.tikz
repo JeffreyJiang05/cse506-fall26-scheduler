@@ -1,0 +1,144 @@
+{%
+\pgfplotstableread[col sep=comma]{
+sleepy,mops,p99,max
+0,2749.33,549.49,1175.09
+8,2732.06,546.73,1234.21
+16,2710.17,156.89,773.08
+24,2690.57,12.25,50.31
+32,2674.39,178.31,1552.48
+40,2654.64,30.58,526.78
+48,2636.98,18.54,417.70
+56,2620.76,87.20,373.49
+64,2604.06,42.97,2514.84
+}{\hlseevdf}%
+\pgfplotstableread[col sep=comma]{
+sleepy,mops,p99,max
+0,2702.52,16.45,170.50
+8,2762.71,65000.25,65000.86
+16,2762.68,64996.96,65000.55
+24,2762.76,64688.48,65000.69
+32,2762.55,35376.14,51264.84
+40,2762.35,21710.79,65000.42
+48,2762.44,21679.91,65000.34
+56,2762.79,348.99,65000.42
+64,2762.72,27.34,65000.37
+}{\hlsgrid}%
+\begin{tikzpicture}
+    \colorlet{eevdfcol}{blue!75!black}
+    \colorlet{gridcol}{red!78!black}
+
+    \begin{groupplot}[
+        group style={
+            group size=2 by 1,
+            horizontal sep=1.45cm,
+        },
+        scale only axis=true,
+        width=5.70cm,
+        height=3.70cm,
+        xmin=-3, xmax=67,
+        xtick={0, 8, 16, 24, 32, 40, 48, 56, 64},
+        xlabel={Sleepy Worker Threads},
+        xlabel style={font=\scriptsize\sffamily\bfseries, yshift=2pt},
+        ylabel style={font=\scriptsize\sffamily\bfseries, yshift=-2pt},
+        title style={font=\footnotesize\sffamily\bfseries, yshift=-3pt},
+        tick label style={font=\tiny\sffamily},
+        grid=major,
+        grid style={draw=black!12, thin},
+        axis line style={draw=black!65, semithick},
+        tick style={draw=black!65, thin},
+        legend style={
+            font=\tiny\sffamily,
+            draw=black!40,
+            fill=white,
+            fill opacity=0.92,
+            text opacity=1,
+            inner sep=1.8pt,
+            cells={anchor=west}
+        }
+    ]
+        \nextgroupplot[
+            title={(a) Batch Throughput},
+            ylabel={Throughput (MOps/s)},
+            ymin=2550, ymax=2800,
+            ytick={2550, 2600, 2650, 2700, 2750, 2800},
+            scaled y ticks=false,
+            yticklabel style={/pgf/number format/fixed},
+            legend pos=south west,
+        ]
+            \addplot[
+                eevdfcol,
+                solid,
+                line width=1.1pt,
+                mark=square*,
+                mark size=1.6pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=sleepy, y=mops] {\hlseevdf};
+            \addlegendentry{EEVDF}
+
+            \addplot[
+                gridcol,
+                solid,
+                line width=1.1pt,
+                mark=*,
+                mark size=1.7pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=sleepy, y=mops] {\hlsgrid};
+            \addlegendentry{Grid (\texttt{scx\_grid})}
+
+        \nextgroupplot[
+            title={(b) Wakeup Tail Latency},
+            ylabel={Wakeup Latency ($\mu$s)},
+            ymode=log,
+            ymin=8, ymax=2000000,
+            ytick={10, 100, 1000, 10000, 100000, 1000000},
+            legend pos=north east,
+            legend columns=2,
+            legend style={
+                font=\tiny\sffamily,
+                column sep=4pt,
+                row sep=-1pt,
+                inner sep=1.8pt,
+            },
+        ]
+            \addplot[
+                eevdfcol,
+                solid,
+                line width=1.05pt,
+                mark=*,
+                mark size=1.5pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=sleepy, y=p99] {\hlseevdf};
+            \addlegendentry{EEVDF p99}
+
+            \addplot[
+                gridcol,
+                solid,
+                line width=1.05pt,
+                mark=*,
+                mark size=1.5pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=sleepy, y=p99] {\hlsgrid};
+            \addlegendentry{Grid p99}
+
+            \addplot[
+                eevdfcol,
+                densely dashed,
+                line width=1.05pt,
+                mark=square*,
+                mark size=1.5pt,
+                mark options={solid, fill=eevdfcol}
+            ] table[x=sleepy, y=max] {\hlseevdf};
+            \addlegendentry{EEVDF max}
+
+            \addplot[
+                gridcol,
+                densely dashed,
+                line width=1.05pt,
+                mark=square*,
+                mark size=1.5pt,
+                mark options={solid, fill=gridcol}
+            ] table[x=sleepy, y=max] {\hlsgrid};
+            \addlegendentry{Grid max}
+    \end{groupplot}
+\end{tikzpicture}%
+}

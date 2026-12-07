@@ -35,21 +35,21 @@ threads,eevdf,grid
         tick style={draw=black!65, thin},
         legend pos=south east,
         legend style={
-            font=\scriptsize\sffamily,
+            font=\tiny\sffamily,
             draw=black!40,
             fill=white,
             fill opacity=0.92,
             text opacity=1,
-            inner sep=2.5pt,
+            inner sep=1.8pt,
             cells={anchor=west}
         }
     ]
         \addplot[
             eevdfcol,
-            densely dashed,
-            line width=1.05pt,
+            solid,
+            line width=1.1pt,
             mark=square*,
-            mark size=1.7pt,
+            mark size=1.6pt,
             mark options={solid, fill=eevdfcol}
         ] table[x=threads, y=eevdf] {\cpustresstable};
         \addlegendentry{EEVDF}
@@ -57,9 +57,9 @@ threads,eevdf,grid
         \addplot[
             gridcol,
             solid,
-            line width=1.15pt,
+            line width=1.1pt,
             mark=*,
-            mark size=1.8pt,
+            mark size=1.7pt,
             mark options={solid, fill=gridcol}
         ] table[x=threads, y=grid] {\cpustresstable};
         \addlegendentry{Grid (\texttt{scx\_grid})}

@@ -7,6 +7,8 @@
 \usepackage{amsfonts}
 \usepackage[labelfont=bf]{caption}
 \usepackage{pgfplots}
+\usepackage{booktabs}
+\usepackage{multirow}
 
 \pgfplotsset{compat=1.18}
 \usepgfplotslibrary{groupplots}
@@ -82,7 +84,7 @@
 \date{}
 
 % make title bold and 14 pt font (Latex default is non-bold, 16 pt)
-\title{\Large \bf eBPF Scheduler Proposal: A Multi-dimensional Multilevel Feedback Queue Scheduler}
+\title{\Large \bf Grid: A Multi-dimensional Multilevel Feedback Queue Scheduler}
 
 %for single author (just remove % characters)
 \author{
@@ -97,17 +99,158 @@ Stony Brook University
 % Problem, motivation, and contributions.
 %-------------------------------------------------------------------------------
 
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
 
 %-------------------------------------------------------------------------------
 \section{Background}
 % Relevant scheduling concepts and prior approaches.
 %-------------------------------------------------------------------------------
 
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
 
 %-------------------------------------------------------------------------------
 \section{Design and Implementation}
 % Policy, key decisions, and technical details.
 %-------------------------------------------------------------------------------
+
+\subsection{Scheduling Algorithm}
+
+\begin{figure}
+    \begin{center}
+        \input{figures/mlfq_grid.tikz}
+    \end{center}
+    \vspace{-10pt}
+    \caption{\label{fig:mlfq_grid} The scheduler is arranged in a 
+    two-dimensional grid. Each cell of the grid is a eBPF dispatch queue.
+    Given \(i\) and \(j\) is the row and column respectively, the parameters 
+    \(t_j\), \(l_i\), and \(q_i\) can be configured in user-space when
+    launching the scheduler.}
+\end{figure}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
+\subsection{Load Balancing and Work Stealing}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
 
 %-------------------------------------------------------------------------------
 \section{Evaluation and Discussion}
@@ -116,6 +259,18 @@ Stony Brook University
 % Discussion
 %   Explain results, trade-offs, and limitations.
 %-------------------------------------------------------------------------------
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
 
 \subsection{Grid Queues}
 % RQ: Does the grid scheduler adapt to the runtime behavior of a process?
@@ -127,6 +282,29 @@ Stony Brook University
   \caption{Observed 58-step trajectory of the \texttt{explorer} task across the $8 \times 8$ grid.}
   \label{fig:explorer}
 \end{figure}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
 
 \subsection{Load Balancing}
 % RQ: Does the load balancing work? Work-stealing?
@@ -146,9 +324,62 @@ Stony Brook University
     \label{fig:stealing}
 \end{figure}
 
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
 \subsection{Fairness}
 % RQ: Is the grid scheduler fair? Does it prevent starvation?
 % Experiment: starvation
+
+\begin{figure*}[t]
+    \centering
+    \input{figures/starvation.tikz}
+    \caption{\texttt{starvation}}
+    \label{fig:starvation}
+\end{figure*}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
 
 \subsection{General Performance}
 % RQ: How does grid scheduler compare to EEVDF for performance
@@ -161,20 +392,154 @@ Stony Brook University
     \label{fig:cpustress}
 \end{figure}
 
+\begin{table*}[t]
+    \centering
+    \input{figures/schbench.tex}
+    \caption{\texttt{schbench}}
+    \label{fig:schbench}
+\end{table*}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
 \subsection{Latency-insensitive and Short-running Tasks}
 % RQ: Does the grid scheduler handle latency tolerable, short tasks
 % better than EEVDF?
 % Experiment: high_lat_short
+
+\begin{figure*}[t]
+    \centering
+    \input{figures/high_lat_short.tikz}
+    \caption{Impact of sleepy worker thread count on (a) batch compute throughput and (b) latency-sensitive worker wakeup tail latency (\texttt{avg\_p99\_us}
+    vs.\ \texttt{avg\_max\_us}) under EEVDF and \texttt{scx\_grid}.}
+    \label{fig:high_lat_short}
+\end{figure*}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
 
 \subsection{Latency-sensitive and Long-running Tasks}
 % RQ: Does the grid scheduler handle low-latency, computationally intensive tasks
 % better than EEVDF?
 % Experiment: low_lat_long & timeslice_tail
 
+\begin{figure*}[t]
+    \centering
+    \input{figures/low_lat_long.tikz}
+    \caption{Impact of compute-heavy latency-sensitive (\texttt{CLWorker}) thread count under batch contention on (a) aggregate compute throughput, (b) p95 and
+    p99 wakeup latency, and (c) maximum wakeup latency for EEVDF and \texttt{scx\_grid}.}
+    \label{fig:low_lat_long}
+\end{figure*}
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
+\begin{table}[t]
+    \centering
+    \input{figures/timeslice_tail.tex}
+    \caption{Effect of column timeslice configuration on \texttt{scx\_grid} wakeup tail latency across sleepy worker counts (\texttt{Default}:
+    $0.5\text{--}64$\,ms; \texttt{Short}: $0.5\text{--}8$\,ms). Lower values per row pair are shown in bold.}
+    \label{tab:timeslice_tail}
+\end{table}
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
+
 %-------------------------------------------------------------------------------
 \section{Conclusion}
 % Policy, key decisions, and technical details.
 %-------------------------------------------------------------------------------
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
+consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
+Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
+tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
+nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
+porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
+feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
+augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
+quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
+pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
+sagittis ornare risus quis lacinia.
+
+Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
+dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
+eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
+bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
+eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
+efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
+pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
+lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
+dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
+Mauris fringilla malesuada lectus non molestie.
 
 %-------------------------------------------------------------------------------
 \bibliographystyle{plain}

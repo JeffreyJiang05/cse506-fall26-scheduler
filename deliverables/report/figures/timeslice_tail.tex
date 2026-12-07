@@ -1,0 +1,30 @@
+{%
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}clrrrr@{}}
+\toprule
+\multirow{2}{*}{\textbf{Sleepy}} & \multirow{2}{*}{\textbf{Config}} &
+\multicolumn{4}{c}{\textbf{Wakeup Latency ($\mu$s)}} \\
+\cmidrule(lr){3-6}
+ & & \textbf{p50} & \textbf{p95} & \textbf{p99} & \textbf{max} \\
+\midrule
+\multirow{2}{*}{0}
+  & Default & \textbf{9.57} & \textbf{11.54} & \textbf{21.94} & 2,837.49 \\
+  & Short   & 38.72 & 55.16 & 64.54 & \textbf{66.95} \\
+\midrule
+\multirow{2}{*}{8}
+  & Default & \textbf{9.19} & \textbf{11.52} & 64,995.84 & 65,000.37 \\
+  & Short   & 9.36 & 13.32 & \textbf{8,998.83} & \textbf{9,000.42} \\
+\midrule
+\multirow{2}{*}{16}
+  & Default & \textbf{9.05} & 11.71 & 65,000.14 & 65,000.39 \\
+  & Short   & 9.08 & \textbf{11.41} & \textbf{9,000.16} & \textbf{9,000.42} \\
+\midrule
+\multirow{2}{*}{24}
+  & Default & \textbf{9.03} & \textbf{11.22} & \textbf{985.13} & 65,000.41 \\
+  & Short   & 9.07 & 3,007.21 & 9,000.21 & \textbf{9,000.49} \\
+\bottomrule
+\end{tabular}
+\endgroup
+}

@@ -1,8 +1,7 @@
 \begin{tikzpicture}[
-    scale=0.85, transform shape, % Scales down the entire diagram
     queue node/.style={draw, minimum width=0.6cm, minimum height=0.4cm, anchor=center, font=\scriptsize\ttfamily},
-    axis arrow/.style={-{Latex[length=2.5mm]}, thick},
-    grid node/.style={draw, minimum width=0.8cm, minimum height=0.4cm, anchor=center, font=\scriptsize\ttfamily}
+    axis arrow/.style={-{Latex[length=2.2mm]}, thick},
+    grid node/.style={draw, minimum width=0.75cm, minimum height=0.44cm, anchor=center, font=\scriptsize\ttfamily}
 ]
     % Define the grid
     \matrix (mat) [
@@ -23,46 +22,42 @@
     };
 
     % X-axis labels (Quanta) - Moved to top
-    \node [above=0.1cm of m00, font=\scriptsize\ttfamily] {1ms};
-    \node [above=0.1cm of m01, font=\scriptsize\ttfamily] {2ms};
-    \node [above=0.1cm of m02, font=\scriptsize\ttfamily] {4ms};
-    \node [above=0.1cm of m03, font=\scriptsize\ttfamily] {8ms};
-    \node [above=0.1cm of m04, font=\scriptsize\ttfamily] {16ms};
-    \node [above=0.1cm of m05, font=\scriptsize\ttfamily] {32ms};
-    \node [above=0.1cm of m06, font=\scriptsize\ttfamily] {64ms};
-    \node [above=0.1cm of m07, font=\scriptsize\ttfamily] {128ms};
+    \node [above=0.06cm of m00, font=\scriptsize\ttfamily] {$t_0$};
+    \node [above=0.06cm of m01, font=\scriptsize\ttfamily] {$t_1$};
+    \node [above=0.06cm of m02, font=\scriptsize\ttfamily] {$t_2$};
+    \node [above=0.06cm of m03, font=\scriptsize\ttfamily] {$t_3$};
+    \node [above=0.06cm of m04, font=\scriptsize\ttfamily] {$t_4$};
+    \node [above=0.06cm of m05, font=\scriptsize\ttfamily] {$t_5$};
+    \node [above=0.06cm of m06, font=\scriptsize\ttfamily] {$t_6$};
+    \node [above=0.06cm of m07, font=\scriptsize\ttfamily] {$t_7$};
     
     % Quanta Arrow - Moved to top
-    \draw[axis arrow] ([xshift=0.15cm, yshift=0.4cm]mat.north west) -- ([xshift=0.2cm, yshift=0.4cm]mat.north east) node[midway, above, font=\sffamily\bfseries\scriptsize] {Time Slice};
+    \draw[axis arrow] ([xshift=0.1cm, yshift=0.48cm]mat.north west) -- ([xshift=-0.1cm, yshift=0.48cm]mat.north east) node[midway, above=2pt, font=\sffamily\bfseries\footnotesize] {Time Slice};
 
     % Y-axis labels (Latency)
-    \node [left=0.15cm of m00, font=\scriptsize\ttfamily] {0 ms};
-    \node [left=0.15cm of m10, font=\scriptsize\ttfamily] {1 ms};
-    \node [left=0.15cm of m20, font=\scriptsize\ttfamily] {2 ms};
-    \node [left=0.15cm of m30, font=\scriptsize\ttfamily] {3 ms};
-    \node [left=0.15cm of m40, font=\scriptsize\ttfamily] {5 ms};
-    \node [left=0.15cm of m50, font=\scriptsize\ttfamily] {8 ms};
-    \node [left=0.15cm of m60, font=\scriptsize\ttfamily] {13 ms};
-    \node [left=0.15cm of m70, font=\scriptsize\ttfamily] {21 ms};
+    \node [left=0.12cm of m00, font=\scriptsize\ttfamily] {$l_0$};
+    \node [left=0.12cm of m10, font=\scriptsize\ttfamily] {$l_1$};
+    \node [left=0.12cm of m20, font=\scriptsize\ttfamily] {$l_2$};
+    \node [left=0.12cm of m30, font=\scriptsize\ttfamily] {$l_3$};
+    \node [left=0.12cm of m40, font=\scriptsize\ttfamily] {$l_4$};
+    \node [left=0.12cm of m50, font=\scriptsize\ttfamily] {$l_5$};
+    \node [left=0.12cm of m60, font=\scriptsize\ttfamily] {$l_6$};
+    \node [left=0.12cm of m70, font=\scriptsize\ttfamily] {$l_7$};
     
     % Latency Arrow
-    \draw[axis arrow] ([xshift=-0.9cm, yshift=-0.15cm]mat.north west) -- ([xshift=-0.9cm, yshift=-0.2cm]mat.south west) node[midway, above, rotate=90, font=\sffamily\bfseries\scriptsize] {Latency Requirements};
+    \draw[axis arrow] ([xshift=-0.56cm, yshift=-0.15cm]mat.north west) -- ([xshift=-0.56cm, yshift=0.15cm]mat.south west) node[midway, above=2pt, rotate=90, font=\sffamily\bfseries\footnotesize] {Latency Requirements};
 
-    % Linked List Queue representations with traditional nodes & closed loops
-    \begin{scope}[shift={([xshift=1.2cm, yshift=-0.8cm]mat.south west)}] % Shifted down further to accommodate above-labels
-        % First list (Empty Queue) - single node routing back to itself
-        \node[queue node] (q00) at (0, 0) {00};
-        \draw[-latex, thick, rounded corners=2pt] (q00.south east) -- ++(0,-0.25) -| (q00.south west);
-        \node[above=0.15cm of q00, font=\scriptsize\ttfamily] {(Empty Queue)};
+    % Quanta for Deficit Round Robin
+    \node [right=0.12cm of m07, font=\scriptsize\ttfamily] {$q_0$};
+    \node [right=0.12cm of m17, font=\scriptsize\ttfamily] {$q_1$};
+    \node [right=0.12cm of m27, font=\scriptsize\ttfamily] {$q_2$};
+    \node [right=0.12cm of m37, font=\scriptsize\ttfamily] {$q_3$};
+    \node [right=0.12cm of m47, font=\scriptsize\ttfamily] {$q_4$};
+    \node [right=0.12cm of m57, font=\scriptsize\ttfamily] {$q_5$};
+    \node [right=0.12cm of m67, font=\scriptsize\ttfamily] {$q_6$};
+    \node [right=0.12cm of m77, font=\scriptsize\ttfamily] {$q_7$};
 
-        % Second list (Queue w/ processes) - positioned horizontally relative to the first
-        \node[queue node] (q45a) at (3.2, 0) {45};
-        \node[queue node] (qBB) at (4.4, 0) {BB};
-        \node[queue node] (qCC) at (5.6, 0) {CC};
-        \draw[-latex, thick] (q45a) -- (qBB);
-        \draw[-latex, thick] (qBB) -- (qCC);
-        \draw[-latex, thick, rounded corners=2pt] (qCC.south) -- ++(0,-0.25) -| (q45a.south);
-        % Centered the label above the middle node (qBB)
-        \node[above=0.15cm of qBB, font=\scriptsize\ttfamily] {(Queue w/ processes)}; 
-    \end{scope}
+    % DRR Quanta Label
+    \draw[axis arrow, draw=none] ([xshift=0.56cm, yshift=0cm]mat.north east) -- ([xshift=0.56cm, yshift=0cm]mat.south east) node[midway, above=2pt, rotate=-90, font=\sffamily\bfseries\footnotesize] {Deficit Round Robin Quantum};
+
 \end{tikzpicture}
