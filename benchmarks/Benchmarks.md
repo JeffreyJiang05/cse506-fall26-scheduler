@@ -43,18 +43,15 @@ Is the Grid Scheduler Starvation Free? How does it compare to EEVDF?
 
 ### Benchmark Script
 
-Benchmark implemented in `benchmark/scripts/eval_starvation.sh`
+Benchmark implemented in `benchmarks/scripts/eval_starvation.sh`
 
 ### Benchmark Description
 
-This benchmark involves two processes, `fibo` and `sysbench`. The specific `sysbench` benchmark I am
-interested in is the fileIO benchmark involving the database. During the execution of `fibo` and `sysbench`,
-periodically track the number of real time of each of these programs. By periodically, track the real time
-at every tenth of a second. 
+Following the fairness and starvation co-scheduling methodology of Bouron et al. (§5.1), this benchmark pins a single-threaded CPU-bound `fibo` process (`-s -b 25000000`) and a multi-threaded `sysbench fileio` workload onto the same non-zero CPU core (`PIN_CPU=3`) so both run to completion under contention, first under Linux EEVDF and then under `scx_grid` (`prod` mode).
 
-The beginning of the script contains variables controlling the relevant flags of each commands to allow
-for customization. The tracked real times for `fibo` is stored at `benchmarks/data/starvation/fibo.out`
-and for `sysbench` is stored at `benchmarks/data/starvation/sysbench.out`.
+`fibo` runs alone for `SYSBENCH_DELAY_SEC` (`7` seconds) before `sysbench fileio` launches with `SYSBENCH_THREADS=40` threads (scaled down from 80 for a 4-core/8-thread consumer laptop CPU such as the i7-6700HQ), buffered random read/write I/O (`--file-num=16 --file-total-size=128M --file-test-mode=rndrw --file-fsync-freq=0`, without `O_DIRECT`), and a fixed total event count (`--events=2000000 --time=0`).
+
+During execution, a persistent `python3` sampler pinned to a separate core polls `/proc/<pid>/task/*/schedstat` every `0.1` seconds while retaining per-TID high-water marks across exited worker threads so cumulative runtime remains monotonic. The beginning of the script exposes configuration variables for pinning, `fibo` length, `sysbench` thread/event/file parameters, and sampling/cool-down intervals. The sampled CSV data (`scheduler,time_sec,exec_ms,wait_ms,slices`) is stored at `benchmarks/data/starvation/fibo.out` and `benchmarks/data/starvation/sysbench.out`.
 
 ## Does the Grid Scheduler Load Balancing and Work Stealing Work?
 

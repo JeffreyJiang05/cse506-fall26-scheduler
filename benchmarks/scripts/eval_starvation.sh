@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Evaluates starvation freedom by running CPU-bound fibo alongside I/O-intensive
-# sysbench fileio (started after a configurable delay) under EEVDF and scx_grid,
-# sampling cumulative CPU runtime (real execution time) every 0.1 seconds.
+# Evaluates starvation freedom (Bouron et al. §5.1 methodology) by pinning
+# CPU-bound fibo alongside multi-threaded sysbench fileio (started after a
+# delay, running a fixed event count to completion) on a single core under
+# EEVDF and scx_grid, sampling cumulative per-TID schedstat runtime every 0.1s.
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
@@ -12,16 +13,24 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 PIN_CPU="3"
 
 # fibo options (-s: silent CPU-intensive, -b: Binet's formula, <N>: sequence length)
-# Sized for ~30s runtime so fibo runs before, during, and after sysbench contention
-FIBO_FLAGS=(-s -b 20000000)
+# Sized for ~45s solo CPU time so fibo spans before, during, and after sysbench
+FIBO_FLAGS=(-s -b 25000000)
 
 # Delay (seconds) after fibo starts before launching sysbench fileio
 SYSBENCH_DELAY_SEC=7
 
-# sysbench fileio options (buffered page-cache I/O with 4 threads to generate real CPU contention)
+# sysbench fileio options:
+#   - 40 threads (scaled down from 80 in Bouron et al. for 4C/8T i7-6700HQ)
+#   - buffered rndrw (--file-fsync-freq=0, no O_DIRECT) so threads sleep/wake
+#     on VFS/page-cache I/O while driving real CPU contention
+#   - fixed --events with --time=0 so both schedulers run sysbench to completion
+SYSBENCH_THREADS=40
+SYSBENCH_EVENTS=2000000
+SYSBENCH_FILE_NUM=16
+SYSBENCH_FILE_SIZE="128M"
 SYSBENCH_WORKDIR="/tmp/scx_grid_starvation_io"
-SYSBENCH_PREPARE_FLAGS=(--file-num=4 --file-total-size=256M)
-SYSBENCH_RUN_FLAGS=(--threads=4 --file-num=4 --file-total-size=256M --file-test-mode=rndrw --time=10)
+SYSBENCH_PREPARE_FLAGS=(--file-num="$SYSBENCH_FILE_NUM" --file-total-size="$SYSBENCH_FILE_SIZE")
+SYSBENCH_RUN_FLAGS=(--threads="$SYSBENCH_THREADS" --file-num="$SYSBENCH_FILE_NUM" --file-total-size="$SYSBENCH_FILE_SIZE" --file-test-mode=rndrw --file-fsync-freq=0 --events="$SYSBENCH_EVENTS" --time=0)
 
 # Sampling period (seconds) and cool-down between scheduler runs
 SAMPLE_INTERVAL=0.1
@@ -105,8 +114,11 @@ fibo_cmd = taskset_prefix + [fibo_bin] + fibo_flags
 sys_cmd = taskset_prefix + [sysbench_bin, "fileio"] + sys_flags + ["run"]
 
 
-def sample_pid_schedstat(root_pid):
-    """Sum /proc/<pid>/task/*/schedstat across root_pid and its descendants."""
+def sample_pid_schedstat(root_pid, tid_totals):
+    """
+    Update monotonic per-TID schedstat totals across root_pid and descendants,
+    retaining exited worker threads so cumulative runtime never decreases.
+    """
     pids = [root_pid]
     seen = {root_pid}
     idx = 0
@@ -129,10 +141,7 @@ def sample_pid_schedstat(root_pid):
             except (OSError, ValueError):
                 continue
 
-    exec_ns = 0
-    wait_ns = 0
-    slices = 0
-    found = False
+    found = bool(tid_totals)
     for p in pids:
         task_dir = f"/proc/{p}/task"
         try:
@@ -141,18 +150,29 @@ def sample_pid_schedstat(root_pid):
             continue
         for tid in tids:
             try:
+                tid_int = int(tid)
                 with open(f"{task_dir}/{tid}/schedstat", "r", encoding="utf-8") as sf:
                     parts = sf.read().split()
                     if len(parts) >= 3:
-                        exec_ns += int(parts[0])
-                        wait_ns += int(parts[1])
-                        slices += int(parts[2])
+                        ex = int(parts[0])
+                        wt = int(parts[1])
+                        sl = int(parts[2])
+                        prev_ex, prev_wt, prev_sl = tid_totals.get((p, tid_int), (0, 0, 0))
+                        tid_totals[(p, tid_int)] = (
+                            max(prev_ex, ex),
+                            max(prev_wt, wt),
+                            max(prev_sl, sl),
+                        )
                         found = True
             except (OSError, ValueError):
                 continue
 
     if not found:
         return None
+
+    exec_ns = sum(v[0] for v in tid_totals.values())
+    wait_ns = sum(v[1] for v in tid_totals.values())
+    slices = sum(v[2] for v in tid_totals.values())
     return exec_ns / 1e6, wait_ns / 1e6, slices
 
 
@@ -198,6 +218,10 @@ try:
         next_tick_ns = start_ns
         sys_started = False
 
+        fibo_tid_totals = {}
+        sys_tid_totals = {}
+        sys_done_logged = False
+
         while True:
             now_ns = time.monotonic_ns()
             if not sys_started and (now_ns - start_ns) >= delay_ns:
@@ -216,7 +240,7 @@ try:
 
             f_alive = fibo_proc.poll() is None
             if f_alive:
-                stats = sample_pid_schedstat(fibo_proc.pid)
+                stats = sample_pid_schedstat(fibo_proc.pid, fibo_tid_totals)
                 sample_ns = time.monotonic_ns()
                 if stats is not None:
                     f_exec, f_wait, f_slices = stats
@@ -227,7 +251,7 @@ try:
 
             s_alive = sys_proc is not None and sys_proc.poll() is None
             if s_alive:
-                stats = sample_pid_schedstat(sys_proc.pid)
+                stats = sample_pid_schedstat(sys_proc.pid, sys_tid_totals)
                 sample_ns = time.monotonic_ns()
                 if stats is not None:
                     s_exec, s_wait, s_slices = stats
@@ -235,6 +259,17 @@ try:
                         f"{sched_name},{(sample_ns - start_ns) / 1e9:.3f},"
                         f"{s_exec:.3f},{s_wait:.3f},{s_slices}\n"
                     )
+            elif sys_started and not sys_done_logged and sys_tid_totals:
+                # Emit final monotonic total once sysbench exits so cumulative curves plateau cleanly
+                sample_ns = time.monotonic_ns()
+                s_exec = sum(v[0] for v in sys_tid_totals.values()) / 1e6
+                s_wait = sum(v[1] for v in sys_tid_totals.values()) / 1e6
+                s_slices = sum(v[2] for v in sys_tid_totals.values())
+                s_log.write(
+                    f"{sched_name},{(sample_ns - start_ns) / 1e9:.3f},"
+                    f"{s_exec:.3f},{s_wait:.3f},{s_slices}\n"
+                )
+                sys_done_logged = True
 
             if not f_alive and sys_started and not s_alive:
                 break
