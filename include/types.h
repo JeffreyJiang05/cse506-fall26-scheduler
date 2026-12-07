@@ -173,23 +173,40 @@ static inline void cpu_state_enq_task(struct cpu_state *cpu_state, dsq_id_t dsq)
 }
 
 static inline void cpu_state_deq_task(struct cpu_state *cpu_state, dsq_id_t dsq) {
-	u32 idx = GRID_DSQ_IDX(dsq);
+	u32 idx = (u32)GRID_DSQ_IDX(dsq);
 	if (idx >= GRID_SIZE)
 		return;
 	grid_summary_t mask = DSQ_TO_SUMMARY(dsq);
 
-	if (cpu_state->task_counters[idx] > 0) {
-		__sync_fetch_and_add(&cpu_state->task_counters[idx], -1);
-		if (cpu_state->task_counters[idx] == 0) {
-			__sync_fetch_and_and(&cpu_state->summary, ~mask);
-			if (cpu_state->task_counters[idx] > 0) {
-				__sync_fetch_and_or(&cpu_state->summary, mask);
+	bool dec_cell = false;
+	u32 old_cnt = *(volatile u32 *)&cpu_state->task_counters[idx];
+	for (u32 i = 0; i < 8; ++i) {
+		if (old_cnt == 0)
+			break;
+		u32 prev = __sync_val_compare_and_swap(&cpu_state->task_counters[idx], old_cnt, old_cnt - 1);
+		if (prev == old_cnt) {
+			dec_cell = true;
+			if (old_cnt == 1) {
+				__sync_fetch_and_and(&cpu_state->summary, ~mask);
+				if (*(volatile u32 *)&cpu_state->task_counters[idx] > 0) {
+					__sync_fetch_and_or(&cpu_state->summary, mask);
+				}
 			}
+			break;
 		}
+		old_cnt = prev;
 	}
 
-	if (cpu_state->total_tasks > 0) {
-		__sync_fetch_and_add(&cpu_state->total_tasks, -1);
+	if (dec_cell) {
+		u32 old_total = *(volatile u32 *)&cpu_state->total_tasks;
+		for (u32 i = 0; i < 8; ++i) {
+			if (old_total == 0)
+				break;
+			u32 prev = __sync_val_compare_and_swap(&cpu_state->total_tasks, old_total, old_total - 1);
+			if (prev == old_total)
+				break;
+			old_total = prev;
+		}
 	}
 }
 
