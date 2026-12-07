@@ -339,10 +339,9 @@ s32 BPF_STRUCT_OPS(grid_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
     u32 min_load = (u32)-1;
     u32 start_cpu = (prev_cpu >= 0) ? (u32)prev_cpu : 0;
 
-    for (u32 i = 0; i < 64; ++i) {
-        if (i >= total)
-            break;
-        u32 cand_cpu = (start_cpu + i) % total;
+    int i;
+    bpf_for(i, 0, total) {
+        u32 cand_cpu = (start_cpu + (u32)i) % total;
 
         if (!(cpus_mask & (1UL << (cand_cpu & 63))))
             continue;
@@ -599,10 +598,9 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
     u32 target_row = (u32)-1;
     u32 target_col = (u32)-1;
 
-    for (u32 i = 0; i < 64; ++i) {
-        if (i >= total)
-            break;
-        u32 remote_cpu = ((u32)cpu + 1 + i) % total;
+    int i;
+    bpf_for(i, 0, total) {
+        u32 remote_cpu = ((u32)cpu + 1 + (u32)i) % total;
         if (remote_cpu == (u32)cpu)
             continue;
 
@@ -629,8 +627,11 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
         target_col = (u32)-1;
 
         /* Find lowest-urgency non-empty row first (Row 7, 6, ..., 0) */
-        for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
-            u32 r = (GRID_NR_ROWS - 1) - ri;
+        int ri;
+        bpf_for(ri, 0, GRID_NR_ROWS) {
+            u32 r = (GRID_NR_ROWS - 1) - (u32)ri;
+            if (r >= GRID_NR_ROWS)
+                continue;
             if (remote_sum & grid_row_masks[r]) {
                 target_row = r;
                 break;
@@ -640,8 +641,11 @@ static __noinline bool try_work_steal(s32 cpu, struct cpu_state *state) {
             continue;
 
         /* Find rightmost (longest-slice) non-empty column in target_row without reading remote->rows */
-        for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-            u32 c = (GRID_NR_COLS - 1) - ci;
+        int ci;
+        bpf_for(ci, 0, GRID_NR_COLS) {
+            u32 c = (GRID_NR_COLS - 1) - (u32)ci;
+            if (c >= GRID_NR_COLS)
+                continue;
             if (remote_sum & SUMMARY_ROW_COL(target_row, c)) {
                 target_col = c;
                 break;
@@ -691,8 +695,9 @@ static __always_inline s32 find_schedulable_col(struct cpu_state *state, u32 row
     if (start_col >= GRID_NR_COLS)
         start_col = 0;
 
-    for (u32 ci = 0; ci < GRID_NR_COLS; ++ci) {
-        u32 col = (start_col + ci) % GRID_NR_COLS;
+    int ci;
+    bpf_for(ci, 0, GRID_NR_COLS) {
+        u32 col = (start_col + (u32)ci) % GRID_NR_COLS;
         if (col >= GRID_NR_COLS)
             continue;
         if (!(state->summary & SUMMARY_ROW_COL(row, col)))
@@ -724,22 +729,24 @@ static __noinline s32 select_next_grid_cell(struct cpu_state *state) {
      */
     if (state->prio_streak < MAX_PRIO_STREAK &&
         (summary & (grid_row_masks[0] | grid_row_masks[1] | grid_row_masks[2]))) {
-        for (u32 prio_row = 0; prio_row < DEFAULT_ROW; ++prio_row) {
-            if (prio_row >= GRID_NR_ROWS)
+        int prio_row;
+        bpf_for(prio_row, 0, DEFAULT_ROW) {
+            u32 pr = (u32)prio_row;
+            if (pr >= GRID_NR_ROWS)
                 break;
 
-            if (!(summary & grid_row_masks[prio_row])) {
-                cpu_state_row_metadata(state, prio_row).deficit = 0;
+            if (!(summary & grid_row_masks[pr])) {
+                cpu_state_row_metadata(state, pr).deficit = 0;
                 continue;
             }
 
-            s32 col = find_schedulable_col(state, prio_row);
+            s32 col = find_schedulable_col(state, pr);
             if (col < 0) {
-                drr_apply_quantum(state, prio_row, drr_quanta[prio_row]);
-                col = find_schedulable_col(state, prio_row);
+                drr_apply_quantum(state, pr, drr_quanta[pr]);
+                col = find_schedulable_col(state, pr);
             }
             if (col >= 0 && (u32)col < GRID_NR_COLS) {
-                return (s32)((1U << 6) | ((prio_row & 7U) << 3) | ((u32)col & 7U));
+                return (s32)((1U << 6) | ((pr & 7U) << 3) | ((u32)col & 7U));
             }
         }
     }
@@ -752,9 +759,11 @@ static __noinline s32 select_next_grid_cell(struct cpu_state *state) {
     if (start_row >= GRID_NR_ROWS)
         start_row = 0;
 
-    for (u32 iter = 0; iter < DRR_MAX_ITERATIONS; ++iter) {
-        for (u32 ri = 0; ri < GRID_NR_ROWS; ++ri) {
-            u32 row = (start_row + ri) % GRID_NR_ROWS;
+    int iter;
+    bpf_for(iter, 0, DRR_MAX_ITERATIONS) {
+        int ri;
+        bpf_for(ri, 0, GRID_NR_ROWS) {
+            u32 row = (start_row + (u32)ri) % GRID_NR_ROWS;
             if (row >= GRID_NR_ROWS)
                 continue;
 
@@ -790,7 +799,8 @@ void BPF_STRUCT_OPS(grid_dispatch, s32 cpu, struct task_struct *prev) {
     struct cpu_state *state = get_cpu_state();
     if (!state) return;
 
-    for (u32 attempt = 0; attempt < 4; ++attempt) {
+    int attempt;
+    bpf_for(attempt, 0, 4) {
         /*
          * Work Stealing (Design §Multi-Core Load Balancing):
          * If local grid is completely empty, steal from remote CPUs.
