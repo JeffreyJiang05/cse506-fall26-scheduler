@@ -32,7 +32,7 @@
     \node [above=0.06cm of m07, font=\scriptsize\ttfamily] {$t_7$};
     
     % Quanta Arrow - Moved to top
-    \draw[axis arrow] ([xshift=0.1cm, yshift=0.48cm]mat.north west) -- ([xshift=-0.1cm, yshift=0.48cm]mat.north east) node[midway, above=2pt, font=\sffamily\bfseries\footnotesize] {Time Slice};
+    \draw[axis arrow] ([xshift=0.1cm, yshift=0.48cm]mat.north west) -- ([xshift=-0.1cm, yshift=0.48cm]mat.north east) node[midway, above=2pt, font=\sffamily\bfseries\footnotesize] {Timeslice};
 
     % Y-axis labels (Latency)
     \node [left=0.12cm of m00, font=\scriptsize\ttfamily] {$l_0$};

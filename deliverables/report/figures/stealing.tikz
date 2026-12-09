@@ -338,10 +338,10 @@ t cpu cnt
     % Broken-axis ellipsis & shared X-axis title
     \node[font=\small\bfseries, inner sep=0pt] at ($(group c1r1.east)!0.5!(group c2r1.west)$) {$\cdots$};
     \coordinate (xmid) at ($(group c1r1.south west)!0.5!(group c2r1.south east)$);
-    \node[below=18pt, font=\scriptsize\sffamily\bfseries] at (xmid) {Time (s)};
+    \node[below=12pt, font=\scriptsize\sffamily\bfseries, inner sep=1pt] at (xmid) {Time (s)};
 
     % Discrete Colorbar at bottom (0-4 grayscale + ... + 16 accent)
-    \begin{scope}[shift={($(xmid) + (-2.25, -1.24)$)}]
+    \begin{scope}[shift={($(xmid) + (-2.25, -1.26)$)}]
         \def\sw{0.62}
         \def\sh{0.26}
         \foreach \k in {0,...,4} {

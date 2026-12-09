@@ -9,6 +9,9 @@
 \usepackage{pgfplots}
 \usepackage{booktabs}
 \usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{mdframed}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
 
 \pgfplotsset{compat=1.18}
 \usepgfplotslibrary{groupplots}
@@ -72,9 +75,18 @@
   howpublished = {\url{https://github.com/akopytov/sysbench}},
   note = {GitHub repository}
 }
+
+@misc{leeScheduling,
+  author = {Dongyoon Lee},
+  title = {Lecture 6: Process Scheduling},
+  howpublished = {\url{https://mycourses.stonybrook.edu/d2l/le/content/2749051/viewContent/66128754/View}},
+  note = {Slideshow}
+}
 \end{filecontents}
 
 \usetikzlibrary{matrix, positioning, calc, arrows.meta}
+
+\newcommand{\gridsched}{\texttt{grid}}
 
 %-------------------------------------------------------------------------------
 \begin{document}
@@ -84,7 +96,7 @@
 \date{}
 
 % make title bold and 14 pt font (Latex default is non-bold, 16 pt)
-\title{\Large \bf Grid: A Multi-dimensional Multilevel Feedback Queue Scheduler}
+\title{\Large \bf Grid: A Multidimensional Multilevel Feedback Queue Scheduler}
 
 %for single author (just remove % characters)
 \author{
@@ -95,86 +107,99 @@ Stony Brook University
 \maketitle
 
 %-------------------------------------------------------------------------------
-\section{Introduction}
+\section{Introduction}\label{sec:intro}
 % Problem, motivation, and contributions.
 %-------------------------------------------------------------------------------
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+Kernel schedulers are responsible for determining how to best utilize the CPU
+for runnable tasks and aim to be both performant and flexible under various 
+workloads. Therefore, schedulers must consider different properties of 
+processes such as latency requirements and ideal timeslice duration. 
+However, doing this transparently is difficult and common 
+schedulers such as Linux's EEVDF utilize heuristics that end up coupling 
+these two properties.
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+In general, schedulers tend to split processes into two categories: batch 
+tasks, which are latency-insensitive and should be allotted larger timeslices 
+(for better cache utilization); and interactive tasks, which are 
+latency-sensitive and should be allotted shorter timeslices. However, this 
+dichotomy ignores other types of processes, namely latency-sensitive
+long-burst and latency-insensitive short-burst tasks (hereafter
+LS-LB and LI-SB, respectively). Misidentification of any of these processes 
+as batch or interactive can harm scheduler performance and waste CPU 
+utilization.
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+To address this problem, we propose a scheduler design utilizing a 
+multidimensional multilevel feedback queue (MLFQ) to treat latency sensitivity 
+and timeslice length orthogonally by ascribing each to an axis of the grid. 
+We implement this scheduler design using \texttt{sched\_ext} with eBPF and 
+demonstrated that \gridsched{} can match or outperform EEVDF when handling 
+processes with these characteristics. This report makes the following key 
+contributions:
+
+\begin{itemize}
+  \item The design of a multidimensional MLFQ that treats latency sensitivity and
+        allotted timeslice orthogonally.
+  \item An implementation of the multidimensional MLFQ design called \gridsched{}.
+  \item Performance evaluations comparing \gridsched{} and EEVDF demonstrating that
+        \gridsched{} scales better for tasks that do not follow the batch and
+        interactive dichotomy.
+\end{itemize}
 
 %-------------------------------------------------------------------------------
-\section{Background}
+\section{Background}\label{sec:background}
 % Relevant scheduling concepts and prior approaches.
 %-------------------------------------------------------------------------------
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+\subsection{Multilevel Feedback Queues}\label{sec:background_mlfq}
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+The multilevel feedback queue (MLFQ) scheduler utilizes a set of run queues
+which are ordered by a priority, each assigned a different timeslice. 
+Runnable tasks are inserted into a queue based on a computed priority, 
+and the algorithm always selects the task at the head of the 
+highest-priority nonempty queue to run on the CPU for the queue's 
+timeslice. The behavior of the task then serves as feedback to the 
+scheduler to determine the new priority of the task once it becomes 
+runnable again. For example, in the original system, each queue is 
+assigned a priority \(l\) and a timeslice \(2^{l}\). Tasks in 
+higher-priority queues preempt lower-priority tasks while 
+lower-priority tasks receive longer timeslices. When a task uses
+up its entire timeslice, it gets demoted to level \(l+1\) where it
+has lower priority but has longer timeslices~\cite{mlfq}.
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+\subsection{Scheduling in EEVDF}\label{sec:background_sched} 
+
+Linux's Earliest Eligible Virtual Deadline First (EEVDF) scheduler, as the
+name suggests, runs the eligible task with the earliest virtual deadline.
+This virtual deadline is calculated as the sum of the virtual eligible
+time and the timeslice allotted for this task. The virtual eligible time is
+the virtual time at which a task's fair-share entitlement matches its 
+received runtime. The timeslice allotted for the task is determined by a 
+\texttt{latency-nice} parameter. Modifying this parameter modifies the 
+timeslice which changes the eligible virtual deadline~\cite{leeScheduling}.
+
+In EEVDF, latency sensitivity and timeslice duration are coupled.
+Marking the task latency-sensitive by adjusting the \texttt{latency-nice}
+value directly modifies the timeslice that is added to the virtual 
+eligible time used to compute deadlines. This becomes problematic when
+a task is either a latency-sensitive long-burst task (LS-LB)
+or a latency-insensitive short-burst task (LI-SB). Under EEVDF,
+a latency-sensitive task has shorter timeslices, meaning LS-LB tasks
+are penalized with context switches. A latency-insensitive task, however,
+would be handled well by EEVDF as long as the timeslice the scheduler
+calculates is long enough. While EEVDF handles LI-SB well when it provides
+sufficiently long timeslices, in an MLFQ scheduler, the short time bursts 
+lead the scheduler to classify the task as latency-critical incorrectly, 
+allowing it to potentially preempt tasks which are truly latency-critical. 
+
+Another drawback of EEVDF is that this latency sensitivity control is
+not transparent to applications. The \texttt{latency-nice} value must
+be set by the user or the program. Thus, the goal of \gridsched{}
+is to decouple latency sensitivity from timeslice duration in a
+transparent manner.
 
 %-------------------------------------------------------------------------------
-\section{Design and Implementation}
+\section{Design and Implementation}\label{sec:design}
 % Policy, key decisions, and technical details.
 %-------------------------------------------------------------------------------
 
@@ -185,72 +210,202 @@ Mauris fringilla malesuada lectus non molestie.
         \input{figures/mlfq_grid.tikz}
     \end{center}
     \vspace{-10pt}
-    \caption{\label{fig:mlfq_grid} The scheduler is arranged in a 
-    two-dimensional grid. Each cell of the grid is a eBPF dispatch queue.
-    Given \(i\) and \(j\) is the row and column respectively, the parameters 
-    \(t_j\), \(l_i\), and \(q_i\) can be configured in user-space when
-    launching the scheduler.}
+    \caption{\label{fig:grid} The scheduler is arranged in a 
+    two-dimensional grid of run queues. 
+    Given row \(r\) and column \(c\), the parameters 
+    \(t_c\), \(l_r\), and \(q_r\) respectively represent the column's
+    timeslice duration, the row's soft latency requirement, and the row's 
+    quantum for deficit round-robin.}
 \end{figure}
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+At its core, \gridsched{} is a modification of the MLFQ scheduler design.
+Instead of using a set of run queues which are ordered along one axis (the
+priority) in MLFQ, \gridsched{} utilizes a per-CPU two-dimensional grid of 
+run queues that are ordered along two axes: timeslice duration and
+latency-sensitivity. This splits the priority of MLFQ that coupled
+latency-sensitivity and timeslice duration into two independent components
+that the scheduler can consider. 
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+Figure~\ref{fig:grid} outlines the design of our scheduler. Each row \(r\) is
+assigned a soft latency requirement \(l_r\) for the scheduler to attempt to
+satisfy. Similarly, each column \(c\) is assigned a timeslice duration
+\(t_c\). A task that is placed in the queue at row \(r\) and column \(c\)
+then has the soft latency requirement \(l_r\) and timeslice duration \(t_c\).
+When a task becomes is no longer running on the CPU, the scheduler determines
+the row and column of the grid to place the task in when it wakes back up. 
+Additionally, the scheduling algorithm will select a nonempty queue from the 
+grid. This nonempty queue will provide the task to run on the CPU\@.
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+Another design goal of \gridsched{} is to be fair, but the MLFQ design
+\gridsched{} is based on is not fair. To rectify this, our design
+is augmented with a modified deficit round-robin (DRR). Traditionally,
+DRR has been applied for scheduling packets, but it offers fair 
+\(\mathcal{O}(1)\) scheduling~\cite{DRR}. In \gridsched{}, DRR 
+operates at the row granularity, and every row \(r\) is assigned a 
+DRR quantum \(q_r\) parameter and has a deficit counter \(q_r\). 
+Additionally, to improve fairness and in a departure from the original 
+DRR design, a counter \(r_{\text{next}}\) is used to mark the starting 
+row for the scheduler to search from. DRR provides inter-row fairness, 
+but does not provide intra-row fairness. To accomplish intra-row 
+fairness, our scheduler implements a standard round-robin.
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+Algorithm~\ref{alg:dispatch} summarizes how \gridsched{} selects the 
+next runnable task from the grid:
 
-\subsection{Load Balancing and Work Stealing}
+\begin{algorithm}[t]
+\footnotesize
+\DontPrintSemicolon
+\caption{Task selection in \gridsched{}.}
+\label{alg:dispatch}
+\KwIn{Queues $Q[r][c]$, timeslices $t_c$, DRR quanta $q_r$, deficits $d_r$, cursors $r_{\text{next}}, c_{\text{next}}[r]$}
+\KwOut{Selected task, or $\textbf{NULL}$ if none is runnable}
+\For{$i \gets 0$ \KwTo $R - 1$}{
+    $r \gets (r_{\text{next}} + i) \bmod R$\;
+    $d_r \gets d_r + q_r$\;
+    \For{$j \gets 0$ \KwTo $C - 1$}{
+        $c \gets (c_{\text{next}}[r] + j) \bmod C$\;
+        \If{$Q[r][c] \neq \emptyset$ \textbf{and} $t_c \le d_r$}{
+            $p \gets \textsc{Dequeue}(Q[r][c])$\;
+            $d_r \gets d_r - t_c$\;
+            \If{\textnormal{row $r$ is now empty}}{
+                $d_r \gets 0$\;
+            }
+            $c_{\text{next}}[r] \gets (c + 1) \bmod C$\;
+            $r_{\text{next}} \gets (r + 1) \bmod R$\;
+            \Return{$p$}\;
+        }
+    }
+}
+\Return{\textbf{NULL}}\;
+\end{algorithm}
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+\begin{itemize}
+  \item \textbf{Inter-row DRR scan:} Starting from row cursor \(r_{\text{next}}\), 
+        the scheduler scans rows sequentially, incrementing the deficit counters of 
+        by their respective DRR quanta \(q_r\).
+  \item \textbf{Intra-row RR scan:} Within row \(r\), the scheduler scans 
+        columns round-robin from \(c_{\text{next}}[r]\) for the first nonempty 
+        queue whose timeslice fits within \(d_r\).\ \(q_r\) serves as a budget
+        and \(d_r\) serves of running a task from row \(r\).
+  \item \textbf{Dispatch and cursor update:} Once a queue is found, 
+        \gridsched{} dequeues its head task, deducts \(t_c\) from \(d_r\) 
+        (clearing $d_r$ if row $r$ becomes empty). This also advances
+        \(c_{\text{next}}[r]\) and \(r_{\text{next}}\) cursors, looping
+        to the start if necessary.
+\end{itemize}
+
+\subsection{Scheduling Policy}\label{sec:design_policy}
+
+Our scheduler design relies heavily on the policy deciding which
+cell of a grid a task is enqueued in. This policy must treat timeslice
+duration as orthogonal to the latency sensitivity and must be able to
+be executed by the scheduler transparently. The timeslice duration
+and latency sensitivity policies is described below.
+
+\paragraph{Timeslice Policy}
+Suppose a task that is dispatched from column \(c\) and executes for time 
+\(T\) before preemption or sleeping; the task's next column is chosen as follows:
+\begin{itemize}
+  \item If the task was preempted (explained in Section~\ref{sec:design_preempt}),
+        the new column is \(c\). 
+  \item If the task was not preempted and \(T/t_c = 1\), then the new column is
+        \(c+1\).
+  \item If the task was not preempted and \(T/t_c \le 0.5\), then the new column
+        is \(c-1\).
+\end{itemize}
+
+\paragraph{Latency Sensitivity Policy}
+To determine the latency sensitivity of a process transparently,
+\gridsched{} uses the heuristic that the system call causing the
+process to sleep can hint the latency sensitivity. A task waiting
+on a mutex may want to wake up faster than a task waiting for
+synchronous I/O to complete. Therefore, our scheduler instrument blocking
+system call to tag tasks with the system call responsible for the
+task sleeping. This is then read by the scheduler to select the specific
+row for the task to be queued into.
+
+\subsection{Preemption}\label{sec:design_preempt}
+ 
+Our scheduler allows preempting a currently running task on a CPU for
+another task to attempt to satisfy soft latency requirements. The preemption
+policy is simple: if the timeslice remaining on the currently running process
+is greater than the latency requirement of a task, which has become runnable
+based on the policy described in Section~\ref{sec:design_policy}, the running
+task will be preempted for the waking task. 
+
+\subsection{Thread Placement and Work Stealing}\label{sec:design_load_dist}
+
+Another crucial component for a multi-core scheduler is thread placement. For \gridsched{},
+the thread placement policy is simple: the scheduler attempts to place
+tasks on CPUs with the fewest tasks on their respective grids.
+Additionally, our scheduler also utilizes work stealing when the CPU's grid 
+is empty. In this case, the scheduler will attempt to steal a task from any 
+core that exceeds a minimum threshold of number of tasks in that core's grid to 
+run immediately on the idle core. Furthermore, the scheduler selects the task 
+with the lowest latency-sensitivity and then highest time slice duration to 
+steal. This is because placing a low latency and high burst task on the idle 
+core can keep the core busy longer and decrease the chance the CPU attempts 
+to steal a task again.
+
+\subsection{Implementation Details}
+
+\gridsched{} was implemented in \texttt{sched\_ext} for Linux kernel version
+6.18.54. As a result, the program consists of eBPF programs and a user-space
+loader to launch the scheduler.
+
+\paragraph{eBPF Implementation}
+The implementation of the scheduler follows closely with the design. Selected
+parameters and notable implementation details are described below:
+
+For the scheduler, we selected an \(8\times 8\) per-CPU grid meaning each CPU 
+has \(64\) dispatch queues (DSQs). This size was chosen specifically because 
+the state of the DSQs can be represented by a 64-bit integer value called a 
+summary. This summary is used to efficiently determine if a cell is empty 
+or not. 
+
+Additionally, the eBPF scheduler allows the user-space loader to provide
+parameters such as the latency requirements \(l_r\), timeslice
+durations \(t_c\), and the DRR quanta \(q_r\). This allows the
+user-space loader to customize the behavior of the scheduler flexibly. 
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \begin{tabularx}{\columnwidth}{@{}c >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Row} & \textbf{System Calls, Functions, etc.} \\
+    \midrule
+    \(0\) & \texttt{sys\_enter\_futex}, \texttt{sys\_enter\_futex\_waitv} \\
+    \(1\) & \texttt{sys\_enter\_epoll\_wait}, \texttt{sys\_enter\_poll}, \texttt{select} \\
+    \(2\) & \texttt{sys\_enter\_read}, \texttt{sys\_enter\_pread64}, \texttt{readv} \\
+    \(3\) & \texttt{sys\_enter\_write}, \texttt{sys\_enter\_pwrite64}, \texttt{writev}, initial row \\
+    \(5\) & \texttt{sys\_enter\_nanosleep}, \texttt{sys\_enter\_clock\_nanosleep} \\
+    \(6\) & Other unclassified blocking system calls \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Latency-sensitivity assignment for selected system calls in \gridsched{}.}
+  \label{fig:syscalls}
+\end{table}
+
+To implement the latency sensitivity policy, we utilize the eBPF framework
+to hook into the \texttt{tp\_btf/sys\_enter} tracepoint which is the entry
+point for system call handlers. The eBPF program here sets a flag in a
+per-task eBPF map for \gridsched{} to read when the task stops running on
+the CPU\@. At that point, the scheduler uses the flag to determine the correct 
+row to place the task in when it wakes back up. The assignment of system calls 
+to their row in the grid is described in Table~\ref{fig:syscalls}. 
+
+Finally, for this implementation of \gridsched{}, the threshold number of tasks
+within a CPU to allow other CPUs to steal from is set to two.
+
+\paragraph{User-space Loader}
+The user-space loader is responsible for passing the scheduler parameters
+including the latency requirements \(l_r\), timeslice duration \(t_c\),
+and DRR quanta \(q_r\). It is also loads the eBPF programs for scheduling
+and system-call tracking. The user-space loader also provides a text-based 
+user interface which can be used to examine the behavior of the scheduler 
+while it runs. This includes the per-CPU, per-queue, and system-wide 
+task counts. 
 
 %-------------------------------------------------------------------------------
 \section{Evaluation and Discussion}
@@ -260,19 +415,31 @@ sagittis ornare risus quis lacinia.
 %   Explain results, trade-offs, and limitations.
 %-------------------------------------------------------------------------------
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+Our evaluation of \gridsched{} utilizes both synthetic and real-world
+benchmarks to evaluate its performance. \gridsched{} will be compared
+against the EEVDF scheduler in kernel version 6.18.54. Evaluation is
+performed on a machine with an Intel Core i7-6700HQ chip. This CPU
+contains four cores and utilizes simultaneous multithreading (SMT), 
+allowing two threads to run simultaneously per core. Thus, this
+machine supports 8 concurrent threads. The CPU contains a 6 MB shared
+L3 cache between all cores. The L1 data and instruction cache is each
+128 KB and is shared within a core. Similarly, the 1 MB L2 cache is
+shared within a core. Therefore, for \gridsched{}, there will be 
+\(8\) total processing units to schedule. The research questions 
+we will answer these experiments are:
 
-\subsection{Grid Queues}
+\begin{itemize}
+  \item[\textbf{RQ1}] Does the \gridsched{} and its components work? Does
+                      it treat latency-sensitivity and timeslice duration
+                      orthogonally?
+  \item[\textbf{RQ2}] How does \gridsched{} perform against EEVDF\@?
+  \item[\textbf{RQ3}] Does \gridsched{} outperform EEVDF for latency-insensitive
+                      short-burst tasks? 
+  \item[\textbf{RQ4}] Does \gridsched{} outperform EEVDF for latency-sensitive
+                      long-burst tasks?
+\end{itemize}
+
+\subsection{Grid Feedback Queues}
 % RQ: Does the grid scheduler adapt to the runtime behavior of a process?
 % Experiment: explorer
 
@@ -283,28 +450,44 @@ sagittis ornare risus quis lacinia.
   \label{fig:explorer}
 \end{figure}
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+The goal of this experiment is to determine if \gridsched{} can successfully
+adjust the latency-sensitivity and timeslice duration based on the runtime
+performance of a task and if these two properties are treated orthogonally.
+To do this, we constructed a synthetic program called \texttt{explorer} whose
+goal is to explore the grid through five distinct phases enumerated below:
+\begin{itemize}
+  \item \textbf{Init/Sys}: This phase performs quick \texttt{futex} calls.
+  \item \textbf{Syscalls}: This phase performs the following system calls:
+        \texttt{poll}, \texttt{read}, \texttt{write}, and \texttt{nanosleep}.
+  \item \textbf{Ramp}: This phase runs continuous CPU computation
+  \item \textbf{Orthogonal}: This phase execute cycles which consume a
+        significant amount of its timeslice before issuing a \texttt{futex},
+        \texttt{poll}, and \texttt{read} system calls.
+  \item \textbf{Recovery}: Similarly to \textbf{Init/Sys} where it performs
+        rapid \texttt{futex} calls.
+\end{itemize}
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+Figure~\ref{fig:explorer} illustrates the migration of a running \texttt{explorer}
+task. The \textbf{Init/Sys} starts at the default position \((0,0)\) and the
+rapid \texttt{futex} calls moves the task to cell \((0,0)\) as observed as 
+step \(7\). Notably, the row immediately jumps to row \(0\) demonstrating
+that \texttt{futex} call \texttt{explorer} is making is being caught by
+\gridsched. The \textbf{Syscalls} phase involve successive system calls
+with decreasing latency-sensitivity which is demonstrated by the decreasing
+rows that \texttt{explorer} is assigned. In turn, the rapidly increasing columns
+that process is also assigned to in the \texttt{Ramp} phase demonstrates that
+the continuous CPU computation does make an impact on determining the time
+slice duration. The results in the \textbf{Orthogonal} shows that
+time slice and latency-sensitivity is treated orthogonally as the latency
+requirement does dynamically change even if the cycles remain compute-heavy.
+Finally, the \textbf{Recovery} phase reflect similar results to \textbf{Init/Sys}
+with the task returning back to cell \((0,0)\) due to rapid \texttt{futex} calls.
+
+\begin{mdframed}
+  \textbf{RQ1}.\ \gridsched{} successfully adjusts the runtime behavior
+  of tasks and treats timeslice duration as orthogonal to latency requirement
+  due to its grid-based design and system call instrumentation.
+\end{mdframed}
 
 \subsection{Load Balancing}
 % RQ: Does the load balancing work? Work-stealing?
@@ -313,39 +496,56 @@ Mauris fringilla malesuada lectus non molestie.
 \begin{figure}[t]
     \centering
     \input{figures/load_balance.tikz}
-    \caption{Load Balancing}
+    \caption{Per-core task distribution over time for 16 unpinned compute-bound tasks under \gridsched{}, demonstrating thread placement.}
     \label{fig:load_balance}
 \end{figure}
 
 \begin{figure}[t]
     \centering
     \input{figures/stealing.tikz}
-    \caption{Work Stealing}
+    \caption{Per-core task distribution when 16 compute-bound tasks start pinned to CPU~0 and are unpinned at $t = 5$\,s, demonstrating work stealing under \gridsched{}.}
     \label{fig:stealing}
 \end{figure}
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+To test the thread placement and work stealing mechanisms in \gridsched{},
+we implemented experiments similar to the ones conducted in~\cite{ULEvsCFS}. 
+Figure~\ref{fig:load_balance} shows the results from an experiment that
+launches 16 unpinned compute-bound tasks.\ \gridsched{}'s thread placement policy 
+attempts to balance the number of processes per core. However, the initial
+placement is not perfect because as discussed in Section~\ref{sec:design_load_dist},
+processes are placed on the core with the least number of tasks queued in its
+grid. As a result, if a task is running on a CPU or is asleep, it will not
+be accounted for in the core selection process. This explains the imperfect
+load balancing. 
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+Figure~\ref{fig:load_balance} also illustrates that the work stealing does
+not lead to a perfect load balance. This is exemplified in Figure~\ref{fig:stealing}
+in which 16 compute-bound tasks is pinned onto CPU~0 before they are unpinned.
+This experiment solely tests the work stealing to see if it can successfully
+distribute the tasks among the cores. The results here show that work stealing
+is powerful enough to distribute well and it does so quickly. Again, however,
+it does not lead to perfect load balancing. This can again be explained by
+the design of the work stealing policy in Section~\ref{sec:design_load_dist}.
+In \gridsched{}, a task only steals if its grid is empty, and it only steals
+from tasks that CPU grids that exceeds a threshold of number of tasks. In
+the implementation, this threshold is set to \(2\) which means that if
+a task is currently running as well, there will be \(3\) total tasks on the
+core. Section~\ref{sec:design_load_dist} and Section~\ref{fig:load_balance}
+both contain cores with \(3\) total tasks by the end of the experiment, meaning
+these tasks cannot be stolen from.
+
+Another issue with the current work stealing design is that if a core
+steals a compute-bound task, the core's grid may never be empty when
+it attempts to select a task. This prevents further work stealing
+and can lead to a poorly balanced system. However, we argue that this
+is a problem with the current work stealing protocol that is orthogonal
+to multidimensional MLFQ scheduler that this report proposes.
+
+\begin{mdframed}
+  \textbf{RQ1}.\ \gridsched's thread placement and work stealing works
+  well at distributing processes across cores, but cannot achieve perfect
+  load balancing.
+\end{mdframed}
 
 \subsection{Fairness}
 % RQ: Is the grid scheduler fair? Does it prevent starvation?
@@ -354,32 +554,54 @@ Mauris fringilla malesuada lectus non molestie.
 \begin{figure*}[t]
     \centering
     \input{figures/starvation.tikz}
-    \caption{\texttt{starvation}}
+    \caption{Cumulative CPU runtime of single-threaded \texttt{fibo} and 40-thread 
+    \texttt{sysbench} pinned to a single CPU and launched at \(t=7\) seconds 
+    under (a)~EEVDF and (b)~\gridsched{}.}
     \label{fig:starvation}
 \end{figure*}
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam fermentum, felis eu 
-consequat malesuada, dui tortor pharetra ligula, eget pretium orci erat vel lorem. 
-Etiam fringilla rhoncus pellentesque. Sed nec libero quis ipsum condimentum 
-tincidunt vel vel eros. Donec risus lacus, dignissim eget volutpat ut, porta eu 
-nisl. Nam efficitur malesuada tellus eget blandit. Sed magna dui, dapibus quis 
-porta faucibus, dictum vitae tortor. Sed egestas risus lacus, in venenatis risus 
-feugiat sed. Cras quis urna erat. Nunc ac sagittis augue. Aliquam eget elit eu 
-augue sagittis luctus et eget lacus. Morbi porta nibh volutpat, feugiat neque 
-quis, malesuada tortor. Integer rutrum mi quis magna porttitor euismod. Vivamus 
-pharetra neque eget odio auctor, pharetra elementum neque pulvinar. Aliquam 
-sagittis ornare risus quis lacinia.
+\gridsched{} was designed intentionally to provide fair scheduling by utilizing
+both deficit round-robin for inter-row fairness and standard round-robin for
+intra-row fairness. To demonstrate that our scheduler does not starve tasks,
+we perform the fairness experiment in~\cite{ULEvsCFS} except with different
+parameters and schedulers. In this experiment, a single threaded compute-bound 
+process \texttt{fibo} contends with an I/O-bound benchmark from 
+\texttt{sysbench}~\cite{sysbench} involving 40 threads. 
 
-Pellentesque consequat pretium diam, rhoncus fringilla risus. Praesent aliquam 
-dolor iaculis massa dignissim, et dictum lorem auctor. Nullam viverra ex vel neque
-eleifend sagittis. Sed pretium, ipsum sit amet mattis aliquet, purus sapien 
-bibendum metus, ac rhoncus dui nunc at nulla. Maecenas augue velit, mollis 
-eleifend ipsum nec, porttitor ullamcorper tellus. Phasellus ac ligula vel felis 
-efficitur ornare. Morbi ac eleifend risus. Quisque non semper lorem. Sed maximus 
-pulvinar ligula, ac porta dui. Proin auctor ex at metus pretium, et tempus est 
-lobortis. Fusce dolor leo, placerat eget pulvinar non, laoreet at nulla. Fusce 
-dictum lectus a facilisis vehicula. Aenean sed leo et arcu volutpat vulputate. 
-Mauris fringilla malesuada lectus non molestie.
+The results of this experiment is shown in Figure~\ref{fig:starvation}.
+Immediately, it is clear that EEVDF and \gridsched{} exhibit significantly
+different behavior. Both schedulers do not starve any task as runtimes
+are always increasing until the processes complete. However,
+when \texttt{sysbench} lauches at \(t=7\) seconds, EEVDF's proportional 
+time-sharing gives a significant amount of time to \texttt{sysbench} at
+the expense of \texttt{fibo}. Our scheduler instead still gives
+a significant amount time to \texttt{fibo} at the expense to \texttt{sysbench}.
+For example, at \(t=12.5\) seconds, EEVDF gave \(0.85\) seconds
+since \texttt{sysbench} started. In contrast, \gridsched{} gave \(4\)
+seconds since \texttt{sysbench} started. This suggests that our scheduler
+allow compute-bound tasks to whether bursts of I/O-bound tasks very well.
+This behavior can be explained by the longer timeslices (\(64\)ms) 
+that \texttt{fibo} will receives and the round-robin design used in
+\gridsched{}. If all I/O-bound tasks are assigned to the same cell and
+a compute-bound task is assigned to a different cell, the round-robins
+end up guaranteeing that each time a I/O-bound task runs on the CPU,
+the compute-bound task will run too. Effectively, the compute-bound
+task faces only an addition overhead equal to the timeslice of the I/O-bound
+task. This effect is mitigated more based on the diversity of behavior
+of processes.
+
+This behavior eventually allows EEVDF to complete \texttt{sysbench} 
+in \(10.5\) seconds which is significantly faster than our scheduler's 
+\(48\) seconds. Nevertheless, in both EEVDF and \gridsched{}, the
+\texttt{fibo} process approximately receives the same amount of CPU
+time (\(46\)s) by the end of the experiment.
+
+\begin{mdframed}
+  \noindent\textbf{RQ1}.\ \gridsched{} does prevent starvation and is fair.
+
+  \noindent\textbf{RQ2}. Compared to EEVDF, \gridsched{} grants compute-bound
+  tasks larger proportion of the CPU than I/O-bound tasks.
+\end{mdframed}
 
 \subsection{General Performance}
 % RQ: How does grid scheduler compare to EEVDF for performance
@@ -388,14 +610,14 @@ Mauris fringilla malesuada lectus non molestie.
 \begin{figure}[t]
     \centering
     \input{figures/cpustress.tikz}
-    \caption{\texttt{cpustress}}
+    \caption{Average compute throughput of \texttt{cpustress} across 1--8 worker threads per CPU (1\,MB working set) under EEVDF and \gridsched{}.}
     \label{fig:cpustress}
 \end{figure}
 
 \begin{table*}[t]
     \centering
     \input{figures/schbench.tex}
-    \caption{\texttt{schbench}}
+    \caption{\texttt{schbench} latency and throughput comparison between EEVDF and \gridsched{} ($m = 8$ message threads, $t = 1\text{--}4$ workers per message thread, 256\,KB footprint). Better values per worker count are bolded.}
     \label{fig:schbench}
 \end{table*}
 
