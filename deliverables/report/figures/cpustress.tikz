@@ -62,7 +62,7 @@ threads,eevdf,grid
             mark size=1.7pt,
             mark options={solid, fill=gridcol}
         ] table[x=threads, y=grid] {\cpustresstable};
-        \addlegendentry{Grid (\texttt{scx\_grid})}
+        \addlegendentry{\texttt{grid}}
     \end{axis}
 \end{tikzpicture}%
 }

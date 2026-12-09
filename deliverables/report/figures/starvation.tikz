@@ -1737,10 +1737,10 @@ t val
         \addlegendentry{\texttt{sysbench}}
 
     % =========================================================================
-    % Panel (b): Grid Scheduler (scx_grid)
+    % Panel (b): Grid Scheduler (grid)
     % =========================================================================
     \nextgroupplot[
-        title={(b) Grid (\texttt{scx\_grid})},
+        title={(b) \texttt{grid}},
     ]
         \draw[black!40, densely dashed, thin] (axis cs:7, 0) -- (axis cs:7, 50);
         \node[anchor=west, font=\fontsize{4.8}{5}\selectfont\sffamily, text=black!65, inner sep=1pt]

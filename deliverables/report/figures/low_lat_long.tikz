@@ -35,7 +35,7 @@ cl,p95,p99,max,mops
         height=3.45cm,
         xmin=0.5, xmax=8.5,
         xtick={1, 2, 3, 4, 5, 6, 7, 8},
-        xlabel={CL Worker Threads},
+        xlabel={LS-LB Worker Threads},
         xlabel style={font=\scriptsize\sffamily\bfseries, yshift=2pt},
         ylabel style={font=\scriptsize\sffamily\bfseries, yshift=-3pt},
         title style={font=\footnotesize\sffamily\bfseries, yshift=-3pt},
@@ -81,7 +81,7 @@ cl,p95,p99,max,mops
                 mark size=1.55pt,
                 mark options={solid, fill=gridcol}
             ] table[x=cl, y=mops] {\lllgrid};
-            \addlegendentry{Grid (\texttt{scx\_grid})}
+            \addlegendentry{\texttt{grid}}
 
         \nextgroupplot[
             title={(b) p95 \& p99 Wakeup Latency},
@@ -111,7 +111,7 @@ cl,p95,p99,max,mops
                 mark size=1.35pt,
                 mark options={solid, fill=gridcol}
             ] table[x=cl, y=p95] {\lllgrid};
-            \addlegendentry{Grid p95}
+            \addlegendentry{\texttt{grid} p95}
 
             \addplot[
                 eevdfcol,
@@ -131,7 +131,7 @@ cl,p95,p99,max,mops
                 mark size=1.45pt,
                 mark options={solid, fill=gridcol}
             ] table[x=cl, y=p99] {\lllgrid};
-            \addlegendentry{Grid p99}
+            \addlegendentry{\texttt{grid} p99}
 
         \nextgroupplot[
             title={(c) Max Wakeup Latency},
@@ -159,7 +159,7 @@ cl,p95,p99,max,mops
                 mark size=1.55pt,
                 mark options={solid, fill=gridcol}
             ] table[x=cl, y=max] {\lllgrid};
-            \addlegendentry{Grid (\texttt{scx\_grid})}
+            \addlegendentry{\texttt{grid}}
     \end{groupplot}
 \end{tikzpicture}%
 }
