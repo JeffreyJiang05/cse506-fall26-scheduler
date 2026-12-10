@@ -67,7 +67,5 @@ header-includes:
 - Demonstration performed in WSL2 Ubuntu 24.04 based on Linux kernel v6.18.54.
 - Performance evaluation performed on bare-metal Linux machine with an i7-6700HQ CPU in report.
 - Workload for demonstration:
-    - `explorer`: Performs various phases to traverse different cells in the grid
     - `cpustress`: Launches large amount of compute-bound tasks to be scheduled
-    - See report for more details on these benchmarks and analysis of data.
 
